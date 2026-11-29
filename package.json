@@ -27,6 +27,7 @@
   "build": {
     "appId": "com.typesub.desktop",
     "productName": "TypeSub",
+    "beforePack": "./scripts/package-app.cjs",
     "directories": {
       "output": "release"
     },
