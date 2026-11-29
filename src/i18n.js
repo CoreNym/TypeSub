@@ -159,6 +159,8 @@ const ENGLISH = {
   '麦克风已断开，可在「输入」中切换': 'Microphone disconnected. Choose another device under Input.',
   '字幕画布已清空': 'Caption canvas cleared',
   'OBS URL 已复制': 'OBS URL copied',
+  '重试': 'Retry',
+  'OBS 浏览器来源未能启动。': 'The OBS browser source could not start.',
   'API Key 已清除': 'API key cleared',
   'AI 设置已保存': 'AI settings saved',
   '字幕画布已显示': 'Caption canvas shown',
@@ -207,6 +209,8 @@ function englishText(text) {
   if (download) return `Downloading ${download[1]}%`;
   const failed = /^模型下载失败（HTTP (\d+)）。$/.exec(text);
   if (failed) return `Model download failed (HTTP ${failed[1]}).`;
+  const portInUse = /^OBS 端口 (\d+) 已被占用。关闭占用程序后重试。$/.exec(text);
+  if (portInUse) return `OBS port ${portInUse[1]} is in use. Close the program using it and retry.`;
   const admin = /^管理员权限请求未完成：(.*)$/.exec(text);
   if (admin) return `Administrator access request did not complete: ${admin[1]}`;
   return text;

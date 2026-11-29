@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const { spawn, fork, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { createOverlayServer } = require('./overlay-server.cjs');
+const { createOverlayServer, startConfiguredOverlay } = require('./overlay-server.cjs');
 const { completionUrl } = require('./ai-caption.cjs');
 const { createCaptionPipeline } = require('./caption-pipeline.cjs');
 const { createSpeechModel } = require('./speech-model.cjs');
@@ -24,7 +24,7 @@ const runFile = promisify(execFile);
 let engineProcess;
 let recognition;
 let overlay;
-let overlayUrl = '';
+let overlayStatus;
 let nativeBridge;
 let captionVisible = true;
 let elevationRequest;
@@ -216,7 +216,7 @@ async function runtimeInfo() {
     firstRun: !config.onboarded,
     dataDir,
     logPath,
-    overlayUrl,
+    ...overlayStatus,
     config: {
       language: config.language || (Intl.DateTimeFormat().resolvedOptions().locale.startsWith('zh') ? 'zh-CN' : 'en'),
       settings: config.settings || {},
@@ -256,7 +256,7 @@ function saveAiConfig(next) {
   const config = readConfig();
   const baseUrl = String(next.baseUrl ?? config.ai?.baseUrl ?? '').trim();
   const model = String(next.model ?? config.ai?.model ?? '').trim();
-  const key = next.apiKey === undefined ? undefined : String(next.apiKey).trim();
+  const key = next.apiKey == null ? undefined : String(next.apiKey).trim();
   try {
     if (next.baseUrl !== undefined && baseUrl) completionUrl(baseUrl);
     config.ai = { ...config.ai, baseUrl, model };
@@ -305,22 +305,25 @@ async function requestAdmin() {
   });
 }
 
+async function retryOverlay() {
+  overlayStatus = await startConfiguredOverlay(overlay, readConfig, writeConfig, (error) => {
+    log(`OBS browser source could not start: ${error.message}`, 'ERROR');
+  });
+  return overlayStatus;
+}
+
 async function start() {
   ensureDirs();
   const config = readConfig();
   if (!/^[a-f\d]{48}$/.test(config.overlayToken || '')) config.overlayToken = crypto.randomBytes(24).toString('hex');
-  overlay = createOverlayServer({ token: config.overlayToken, port: config.overlayPort });
-  try {
-    overlayUrl = await overlay.start();
-    config.overlayPort = Number(new URL(overlayUrl).port);
-  } catch (error) {
-    log(`OBS browser source could not start: ${error.message}`, 'ERROR');
-  }
   writeConfig(config);
+  overlay = createOverlayServer({ token: config.overlayToken, port: config.overlayPort });
+  await retryOverlay();
   startEngine();
   applyCaptionSettings(config.settings || {});
   nativeBridge = createNativeBridge({
     runtime: runtimeInfo,
+    retryOverlay,
     download: downloadModel,
     start: startRecognition,
     stop: (id) => { if (id === undefined || recognition?.id === id) stopRecognition(); return { ok: true }; },

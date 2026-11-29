@@ -13,6 +13,8 @@ public partial class App : Application
     private Process? _service;
     private DispatcherQueue? _dispatcher;
     private Mutex? _installMutex;
+    private InstanceSignal? _instanceSignal;
+    private RegisteredWaitHandle? _activationWait;
 
     public App() => InitializeComponent();
 
@@ -29,6 +31,12 @@ public partial class App : Application
                     await previous.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
                 }
                 catch (ArgumentException) { }
+            }
+            _instanceSignal = InstanceSignal.Register();
+            if (_instanceSignal is null)
+            {
+                Exit();
+                return;
             }
             var appRoot = FindAppRoot();
             var bundledRuntime = appRoot == Path.Combine(AppContext.BaseDirectory, "runtime");
@@ -76,11 +84,13 @@ public partial class App : Application
             _service.Exited += (_, _) => _dispatcher?.TryEnqueue(() =>
             {
                 _window?.DisposeTray();
-                _installMutex?.Dispose();
+                CloseInstance();
                 Exit();
             });
             _service.EnableRaisingEvents = true;
             _window.Activate();
+            _activationWait = ThreadPool.RegisterWaitForSingleObject(_instanceSignal, (_, _) => _window?.OpenStudio(),
+                null, Timeout.Infinite, executeOnlyOnce: false);
         }
         catch (Exception error)
         {
@@ -89,8 +99,16 @@ public partial class App : Application
                 .Select(property => $"{property.Name}: {property.GetValue(error)}");
             ShowError($"TypeSub could not start.\n\n{error}\nHRESULT: 0x{error.HResult:X8}\n{string.Join("\n", xamlDetails)}");
             try { if (_service is { HasExited: false }) _service.Kill(true); } catch { }
+            CloseInstance();
             Exit();
         }
+    }
+
+    private void CloseInstance()
+    {
+        _activationWait?.Unregister(null);
+        _instanceSignal?.Dispose();
+        _installMutex?.Dispose();
     }
 
     private static string FindAppRoot()
