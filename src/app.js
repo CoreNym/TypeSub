@@ -75,6 +75,7 @@ function renderCaption() {
   const bg = s.backgroundMode === 'green' ? '#18d27b' : s.backgroundMode === 'black' ? '#060908' : s.backgroundMode === 'custom' ? s.backgroundColor : 'transparent';
   stage.closest('.preview-frame').style.background = bg;
   lines.classList.toggle('vertical', s.orientation === 'vertical');
+  lines.classList.toggle('per-line', s.direction === 'center' && s.centerMode === 'line');
   if (s.orientation === 'vertical') {
     lines.style.left = s.direction === 'left' ? '6%' : 'auto';
     lines.style.right = s.direction === 'right' ? '6%' : 'auto';
@@ -306,6 +307,48 @@ function manualCaption(replay = false) {
   window.typeSub.submitCaption(text, { revise, optimize: replay });
 }
 
+function wireManualCaptionInput(input, replay, submit) {
+  let compositionStartValue;
+  let compositionEndValue;
+  input.addEventListener('compositionstart', () => {
+    compositionStartValue = input.value;
+    compositionEndValue = undefined;
+  });
+  input.addEventListener('compositionend', () => {
+    const changed = input.value !== compositionStartValue;
+    compositionStartValue = undefined;
+    compositionEndValue = input.value;
+    if (changed) submit();
+  });
+  input.addEventListener('input', (event) => {
+    if (event.isComposing || compositionStartValue !== undefined) return;
+    const compositionInput = event.inputType === 'insertCompositionText' || event.inputType === 'insertFromComposition';
+    const alreadyHandled = compositionInput && input.value === compositionEndValue;
+    compositionEndValue = undefined;
+    if (!alreadyHandled) submit();
+  });
+  replay.addEventListener('click', () => {
+    if (compositionStartValue === undefined) submit(true);
+  });
+}
+
+function renderOverlayStatus({ overlayUrl, overlayError }) {
+  const ready = Boolean(overlayUrl);
+  $('obs-url').value = overlayUrl || '';
+  $('copy-obs-url').disabled = !ready;
+  $('copy-obs-url').hidden = !ready && Boolean(overlayError);
+  $('retry-obs').hidden = !overlayError;
+  const message = $('source-error');
+  message.hidden = !overlayError;
+  if (overlayError) {
+    message.textContent = overlayError.code === 'port-in-use'
+      ? `OBS 端口 ${overlayError.port} 已被占用。关闭占用程序后重试。`
+      : 'OBS 浏览器来源未能启动。';
+  }
+  $('source-value').textContent = ready ? '已就绪' : '不可用';
+  $('onboard-source').textContent = $('source-value').textContent;
+}
+
 async function toggleRecognition() {
   if (state.refreshingMicrophones) return;
   if (['starting', 'stopping'].includes(state.recognition)) return;
@@ -400,6 +443,17 @@ function wireEvents() {
     window.typeSub.copyText($('obs-url').value);
     showToast('OBS URL 已复制');
   });
+  $('retry-obs').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      renderOverlayStatus(await window.typeSub.retryOverlay());
+    } catch {
+      renderOverlayStatus({ overlayError: { code: 'unavailable' } });
+    } finally {
+      button.disabled = false;
+    }
+  });
   const saveAi = async (clearKey) => {
     const result = await window.typeSub.saveAiConfig(clearKey ? { apiKey: '' } : {
       apiKey: $('ai-api-key').value || undefined,
@@ -424,8 +478,7 @@ function wireEvents() {
   navigator.mediaDevices?.addEventListener('devicechange', () => scanMicrophones().catch(() => {}));
   $('toggle-recognition').addEventListener('click', toggleRecognition);
   $('try-demo').addEventListener('click', demoText);
-  $('test-caption').addEventListener('input', () => manualCaption());
-  $('replay-caption').addEventListener('click', () => manualCaption(true));
+  wireManualCaptionInput($('test-caption'), $('replay-caption'), manualCaption);
   $('clear-caption').addEventListener('click', clearCaption);
   $('toggle-canvas').addEventListener('click', () => {
     state.canvasVisible = !state.canvasVisible;
@@ -535,9 +588,7 @@ async function bootstrap() {
   setLanguage(runtime.config?.language);
   state.runtime = runtime;
   state.settings = { ...DEFAULT_SETTINGS, ...(runtime.config?.settings || {}) };
-  $('obs-url').value = runtime.overlayUrl || '';
-  $('copy-obs-url').disabled = !runtime.overlayUrl;
-  $('source-value').textContent = runtime.overlayUrl ? '已就绪' : '不可用';
+  renderOverlayStatus(runtime);
   $('version-label').textContent = `v${runtime.version} · Electron`;
   $('ai-base-url').value = runtime.config?.ai?.baseUrl || '';
   $('ai-model').value = runtime.config?.ai?.model || '';

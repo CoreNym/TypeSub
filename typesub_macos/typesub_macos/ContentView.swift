@@ -94,6 +94,7 @@ final class CaptionSession {
 
     var overlayURL: String { overlay.url }
     var overlayStatus: String { overlay.status }
+    var canRetryOverlay: Bool { overlay.canRetry }
     var dataDirectory: String { Self.dataDirectoryURL.path }
     var logFile: String { Self.dataDirectoryURL.appendingPathComponent("typesub.log").path }
     private static var dataDirectoryURL: URL {
@@ -237,16 +238,8 @@ final class CaptionSession {
             audioConverter = converter
             speechEngine.start(modelDirectory: Self.speechModelDirectory)
             let speechEngine = self.speechEngine
-            input.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in
-                let capacity = AVAudioFrameCount(Double(buffer.frameLength) * recognitionFormat.sampleRate / format.sampleRate + 64)
-                guard let converted = AVAudioPCMBuffer(pcmFormat: recognitionFormat, frameCapacity: capacity) else { return }
-                var conversionError: NSError?
-                let conversion = converter.convert(to: converted, error: &conversionError) { _, inputStatus in
-                    inputStatus.pointee = .haveData
-                    return buffer
-                }
-                guard conversion != .error, let channel = converted.floatChannelData?[0], converted.frameLength > 0 else { return }
-                speechEngine.append(Array(UnsafeBufferPointer(start: channel, count: Int(converted.frameLength))))
+            input.installTap(onBus: 0, bufferSize: 1_024, format: format) { @Sendable buffer, _ in
+                Self.convertAudio(buffer, using: converter, speechEngine: speechEngine)
             }
             hasAudioTap = true
             audioEngine.prepare()
@@ -255,6 +248,59 @@ final class CaptionSession {
             status = "本地识别中 · 普通话 / English"
         } catch {
             fail("无法启动麦克风：\(error.localizedDescription)")
+        }
+    }
+
+    private nonisolated static func convertAudio(
+        _ source: AVAudioPCMBuffer,
+        using converter: AVAudioConverter,
+        speechEngine: LocalSpeechEngine
+    ) {
+        guard source.frameLength > 0 else { return }
+        let format = source.format
+        let bytesPerFrame = Int(format.streamDescription.pointee.mBytesPerFrame)
+        guard bytesPerFrame > 0 else { return }
+        let outputFormat = converter.outputFormat
+        let capacity = AVAudioFrameCount(Double(source.frameLength) * outputFormat.sampleRate / format.sampleRate + 64)
+        guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return }
+
+        var offset: AVAudioFrameCount = 0
+        var scratch: AVAudioPCMBuffer?
+        while true {
+            output.frameLength = 0
+            let result = converter.convert(to: output, error: nil) { requestedPackets, inputStatus in
+                // Linear PCM has one frame per packet. Feed each frame only once.
+                let count = min(requestedPackets, source.frameLength - offset)
+                inputStatus.pointee = .noDataNow
+                guard count > 0 else { return nil }
+                if offset == 0, count == source.frameLength {
+                    offset = count
+                    inputStatus.pointee = .haveData
+                    return source
+                }
+
+                guard let chunk = scratch ?? AVAudioPCMBuffer(pcmFormat: format, frameCapacity: source.frameLength) else {
+                    return nil
+                }
+                scratch = chunk
+                chunk.frameLength = count
+                let sourceBuffers = UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList)
+                let chunkBuffers = UnsafeMutableAudioBufferListPointer(chunk.mutableAudioBufferList)
+                for (input, destination) in zip(sourceBuffers, chunkBuffers) {
+                    guard let from = input.mData, let to = destination.mData else { return nil }
+                    to.copyMemory(from: from.advanced(by: Int(offset) * bytesPerFrame), byteCount: Int(count) * bytesPerFrame)
+                }
+                offset += count
+                inputStatus.pointee = .haveData
+                return chunk
+            }
+            if result == .error || result == .endOfStream {
+                converter.reset()
+                return
+            }
+            guard let channel = output.floatChannelData?[0], output.frameLength > 0 else { return }
+            speechEngine.append(Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength))))
+            if result != .haveData { return }
         }
     }
 
@@ -278,6 +324,10 @@ final class CaptionSession {
     func setCaptionVisible(_ visible: Bool) {
         captionVisible = visible
         publish()
+    }
+
+    func retryOverlay() {
+        overlay.start()
     }
 
     func update(_ change: (inout CaptionSettings) -> Void) {
@@ -439,9 +489,7 @@ final class CaptionSession {
     }
 
     func clear() {
-        revealTask?.cancel()
-        sourceText = ""
-        visibleText = ""
+        setCaption("")
         if !isListening { status = "准备就绪" }
     }
 
@@ -452,10 +500,14 @@ final class CaptionSession {
         let chars = Array(text)
         let prior = Array(visibleText)
         let stable = zip(prior, chars).prefix(while: ==).count
-        visibleText = String(chars.prefix(min(stable, chars.count)))
+        if stable < prior.count {
+            visibleText = String(chars.prefix(stable))
+            publish()
+        }
+        guard stable < chars.count else { return }
         revealTask = Task { [weak self] in
             guard let self else { return }
-            var index = self.visibleText.count
+            var index = stable
             while index < chars.count {
                 guard !Task.isCancelled else { return }
                 self.visibleText.append(chars[index])
@@ -701,6 +753,10 @@ struct ContentView: View {
                     TextField("本地字幕输出 URL", text: .constant(session.overlayURL)).textFieldStyle(.roundedBorder).disabled(true)
                     Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(session.overlayURL, forType: .string) } label: { Image(systemName: "doc.on.doc") }
                         .buttonStyle(.bordered).disabled(session.overlayURL.isEmpty).help("复制 OBS URL")
+                    if session.canRetryOverlay {
+                        Button { session.retryOverlay() } label: { Image(systemName: "arrow.clockwise") }
+                            .buttonStyle(.bordered).help("重试 OBS 输出").accessibilityLabel("重试 OBS 输出")
+                    }
                 }
                 Text("在 OBS 中添加“浏览器”来源并粘贴此地址。服务随 TypeSub 启动，仅接受本机连接。")
                     .font(.system(size: 11)).foregroundStyle(.secondary)

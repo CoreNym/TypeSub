@@ -11,6 +11,9 @@ path = "src/main.rs"
 name = "typesub-elevate"
 path = "src/elevate.rs"
 
+[dependencies]
+pinyin_pro = "3.29.4"
+
 [profile.release]
 opt-level = 3
 lto = "thin"

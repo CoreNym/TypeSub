@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createCaptionPipeline } = require('../electron/caption-pipeline.cjs');
-const { createOverlayServer } = require('../electron/overlay-server.cjs');
+const { createOverlayServer, startConfiguredOverlay } = require('../electron/overlay-server.cjs');
 const { improveCaption } = require('../electron/ai-caption.cjs');
 
 test('ASR is displayed immediately and an old AI correction cannot replace new speech', async () => {
@@ -81,4 +81,38 @@ test('OBS reconnect gets the latest frame and receives updates on the private UR
     await reader?.cancel();
     overlay.close();
   }
+});
+
+test('OBS preserves the saved URL during a port conflict and retries the same address', async (t) => {
+  const token = 'a'.repeat(48);
+  const first = createOverlayServer({ token });
+  t.after(() => first.close());
+  const initialConfig = { overlayToken: token, settings: { pinyin: true } };
+  let config = initialConfig;
+  const readConfig = () => config;
+  const writes = [];
+  const writeConfig = (value) => {
+    writes.push(value);
+    config = value;
+  };
+  const original = await startConfiguredOverlay(first, readConfig, writeConfig, assert.fail);
+  const savedPort = Number(new URL(original.overlayUrl).port);
+  assert.deepEqual(writes, [{ ...initialConfig, overlayPort: savedPort }]);
+  assert.equal(original.overlayError, null);
+
+  const overlay = createOverlayServer({ token, port: savedPort });
+  t.after(() => overlay.close());
+  const errors = [];
+  const start = () => startConfiguredOverlay(overlay, readConfig, writeConfig, (error) => errors.push(error.code));
+
+  assert.deepEqual(await start(), { overlayUrl: '', overlayError: { code: 'port-in-use', port: savedPort } });
+  assert.deepEqual(errors, ['EADDRINUSE']);
+  assert.equal(writes.length, 1);
+  assert.equal(config.overlayToken, token);
+  assert.equal(config.overlayPort, savedPort);
+
+  first.close();
+  const retried = await Promise.all([start(), start()]);
+  assert.deepEqual(retried, [original, original]);
+  assert.equal(writes.length, 1);
 });

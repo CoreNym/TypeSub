@@ -1,7 +1,12 @@
 use std::io::{self, BufRead, Write};
+use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use pinyin_pro::{
+    add_traditional_dict, get_pinyin, options::SurnameMode, pinyin_utils::strip_tone,
+};
 
 #[derive(Clone, Debug)]
 struct Settings {
@@ -30,6 +35,7 @@ enum Command {
 
 struct Timeline {
     chars: Vec<char>,
+    syllables: Vec<String>,
     visible: usize,
     next: Instant,
     interval: Duration,
@@ -38,8 +44,10 @@ struct Timeline {
 
 impl Timeline {
     fn new(text: String, now: Instant, settings: &Settings) -> Self {
+        let chars: Vec<_> = text.chars().collect();
         Self {
-            chars: text.chars().collect(),
+            syllables: caption_syllables(&chars, settings),
+            chars,
             visible: 0,
             next: now,
             interval: Duration::from_millis(settings.interval_ms.clamp(20, 200)),
@@ -47,7 +55,7 @@ impl Timeline {
         }
     }
 
-    fn partial(&mut self, text: String, now: Instant) {
+    fn partial(&mut self, text: String, now: Instant, settings: &Settings) {
         let next: Vec<char> = text.chars().collect();
         let stable = self
             .chars
@@ -57,8 +65,16 @@ impl Timeline {
             .count();
         self.visible = self.visible.min(stable);
         self.chars = next;
+        self.syllables = caption_syllables(&self.chars, settings);
         self.completed = false;
         self.next = now;
+    }
+
+    fn apply_settings(&mut self, previous: &Settings, next: &Settings) {
+        self.interval = Duration::from_millis(next.interval_ms.clamp(20, 200));
+        if previous.pinyin != next.pinyin || previous.tone != next.tone {
+            self.syllables = caption_syllables(&self.chars, next);
+        }
     }
 
     fn advance(&mut self, now: Instant) -> bool {
@@ -86,6 +102,10 @@ impl Timeline {
 
     fn visible_text(&self) -> String {
         self.chars.iter().take(self.visible).collect()
+    }
+
+    fn visible_syllables(&self) -> &[String] {
+        &self.syllables[..self.visible.min(self.syllables.len())]
     }
 
     fn timeout(&self) -> Duration {
@@ -116,80 +136,40 @@ fn escape_json(input: &str) -> String {
     result
 }
 
-fn pinyin_for(text: &str, tone: bool) -> Vec<String> {
-    text.chars()
-        .map(|ch| {
-            let pair = match ch {
-                '银' => ("yín", "yin"),
-                '行' => ("háng", "hang"),
-                '长' => ("zhǎng", "zhang"),
-                '你' => ("nǐ", "ni"),
-                '好' => ("hǎo", "hao"),
-                '欢' => ("huān", "huan"),
-                '迎' => ("yíng", "ying"),
-                '来' => ("lái", "lai"),
-                '到' => ("dào", "dao"),
-                '我' => ("wǒ", "wo"),
-                '们' => ("men", "men"),
-                '的' => ("de", "de"),
-                '直' => ("zhí", "zhi"),
-                '播' => ("bō", "bo"),
-                '间' => ("jiān", "jian"),
-                '说' => ("shuō", "shuo"),
-                '话' => ("huà", "hua"),
-                '字' => ("zì", "zi"),
-                '幕' => ("mù", "mu"),
-                '正' => ("zhèng", "zheng"),
-                '在' => ("zài", "zai"),
-                '逐' => ("zhú", "zhu"),
-                '个' => ("gè", "ge"),
-                '出' => ("chū", "chu"),
-                '现' => ("xiàn", "xian"),
-                '今' => ("jīn", "jin"),
-                '天' => ("tiān", "tian"),
-                '气' => ("qì", "qi"),
-                '很' => ("hěn", "hen"),
-                '不' => ("bù", "bu"),
-                '错' => ("cuò", "cuo"),
-                '测' => ("cè", "ce"),
-                '试' => ("shì", "shi"),
-                '这' => ("zhè", "zhe"),
-                '是' => ("shì", "shi"),
-                '一' => ("yī", "yi"),
-                '段' => ("duàn", "duan"),
-                '文' => ("wén", "wen"),
-                '本' => ("běn", "ben"),
-                '语' => ("yǔ", "yu"),
-                '音' => ("yīn", "yin"),
-                '识' => ("shí", "shi"),
-                '别' => ("bié", "bie"),
-                '模' => ("mó", "mo"),
-                '型' => ("xíng", "xing"),
-                '安' => ("ān", "an"),
-                '装' => ("zhuāng", "zhuang"),
-                '完' => ("wán", "wan"),
-                '成' => ("chéng", "cheng"),
-                '开' => ("kāi", "kai"),
-                '始' => ("shǐ", "shi"),
-                '关' => ("guān", "guan"),
-                '闭' => ("bì", "bi"),
-                '组' => ("zǔ", "zu"),
-                '件' => ("jiàn", "jian"),
-                _ => ("", ""),
-            };
-            (if tone { pair.0 } else { pair.1 }).to_string()
+fn caption_syllables(chars: &[char], settings: &Settings) -> Vec<String> {
+    if !settings.pinyin {
+        return Vec::new();
+    }
+    static TRADITIONAL_DICTIONARY: OnceLock<()> = OnceLock::new();
+    TRADITIONAL_DICTIONARY.get_or_init(|| {
+        let entries: Vec<_> = include_str!("../data/traditional.tsv")
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+            .collect();
+        add_traditional_dict(&entries);
+    });
+    // Resolve readings using the entire caption, preserving slots for non-Hanzi.
+    let (readings, _) = get_pinyin(chars, SurnameMode::Off, true);
+    readings
+        .into_iter()
+        .map(|reading| {
+            if !reading.is_zh {
+                String::new()
+            } else if settings.tone {
+                reading.result
+            } else {
+                strip_tone(&reading.result)
+            }
         })
         .collect()
 }
 
-fn emit(timeline: Option<&Timeline>, settings: &Settings) {
+fn emit(timeline: Option<&Timeline>) {
     let text = timeline.map(Timeline::visible_text).unwrap_or_default();
-    let syllables = if settings.pinyin {
-        pinyin_for(&text, settings.tone)
-    } else {
-        Vec::new()
-    };
-    let syllables = syllables
+    let syllables = timeline
+        .map(Timeline::visible_syllables)
+        .unwrap_or_default()
         .iter()
         .map(|s| format!("\"{}\"", escape_json(s)))
         .collect::<Vec<_>>()
@@ -257,32 +237,32 @@ fn main() {
         match rx.recv_timeout(timeout) {
             Ok(Command::Start(text)) => {
                 timeline = Some(Timeline::new(text, Instant::now(), &settings));
-                emit(timeline.as_ref(), &settings);
+                emit(timeline.as_ref());
             }
             Ok(Command::Partial(text)) => {
                 if let Some(active) = &mut timeline {
-                    active.partial(text, Instant::now());
+                    active.partial(text, Instant::now(), &settings);
                 } else {
                     timeline = Some(Timeline::new(text, Instant::now(), &settings));
                 }
-                emit(timeline.as_ref(), &settings);
+                emit(timeline.as_ref());
             }
             Ok(Command::Stop) => {
                 timeline = None;
-                emit(None, &settings);
+                emit(None);
             }
             Ok(Command::Settings(next)) => {
-                settings = next;
                 if let Some(active) = &mut timeline {
-                    active.interval = Duration::from_millis(settings.interval_ms.clamp(20, 200));
+                    active.apply_settings(&settings, &next);
                 }
-                emit(timeline.as_ref(), &settings);
+                settings = next;
+                emit(timeline.as_ref());
             }
             Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 if let Some(active) = &mut timeline {
                     if active.advance(Instant::now()) {
-                        emit(timeline.as_ref(), &settings);
+                        emit(timeline.as_ref());
                     }
                 }
             }
@@ -318,18 +298,63 @@ mod tests {
     #[test]
     fn partial_keeps_only_stable_prefix() {
         let now = Instant::now();
-        let mut timeline = Timeline::new("欢迎来到".into(), now, &Settings::default());
+        let settings = Settings::default();
+        let mut timeline = Timeline::new("欢迎来到".into(), now, &settings);
         timeline.advance(now + Duration::from_millis(100));
-        timeline.partial("欢迎来玩".into(), now + Duration::from_millis(100));
+        timeline.partial(
+            "欢迎来玩".into(),
+            now + Duration::from_millis(100),
+            &settings,
+        );
         assert_eq!(timeline.visible_text(), "欢迎来");
     }
 
     #[test]
-    fn pinyin_preserves_character_alignment() {
+    fn pinyin_resolves_phrases_and_preserves_character_alignment() {
+        let settings = Settings::default();
+        let text: Vec<_> = "银行行长🚀1,音乐行走".chars().collect();
         assert_eq!(
-            pinyin_for("银行行长1999", true),
-            ["yín", "háng", "háng", "zhǎng", "", "", "", ""]
+            caption_syllables(&text, &settings),
+            [
+                "yín", "háng", "háng", "zhǎng", "", "", "", "yīn", "yuè", "xíng", "zǒu"
+            ]
         );
+    }
+
+    #[test]
+    fn pinyin_uses_context_for_traditional_characters() {
+        let text: Vec<_> = "銀行行長🚀，音樂".chars().collect();
+        assert_eq!(
+            caption_syllables(&text, &Settings::default()),
+            ["yín", "háng", "háng", "zhǎng", "", "", "yīn", "yuè"]
+        );
+    }
+
+    #[test]
+    fn pinyin_uses_unrevealed_context_and_updates_after_partial() {
+        let now = Instant::now();
+        let settings = Settings::default();
+        let mut timeline = Timeline::new("行走".into(), now, &settings);
+        timeline.advance(now);
+        assert_eq!(timeline.visible_syllables(), ["xíng"]);
+
+        timeline.partial("行业".into(), now, &settings);
+        assert_eq!(timeline.visible_text(), "行");
+        assert_eq!(timeline.visible_syllables(), ["háng"]);
+
+        let toneless = Settings {
+            tone: false,
+            ..settings.clone()
+        };
+        timeline.apply_settings(&settings, &toneless);
+        assert_eq!(timeline.visible_syllables(), ["hang"]);
+
+        let disabled = Settings {
+            pinyin: false,
+            ..toneless.clone()
+        };
+        timeline.apply_settings(&toneless, &disabled);
+        assert!(timeline.visible_syllables().is_empty());
     }
 
     #[test]

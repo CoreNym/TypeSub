@@ -69,6 +69,7 @@ button:hover:not(:disabled) { border-color: var(--accent); }
 .caption-stage { position: absolute; inset: 0; display: flex; align-items: flex-end; overflow: hidden; }
 .caption-lines { position: absolute; left: 6%; bottom: 16%; display: flex; align-items: flex-end; max-width: 88%; transition: left .12s ease-out, right .12s ease-out; }
 .caption-glyphs { display: flex; flex-wrap: wrap; align-items: flex-end; width: max-content; max-width: 100%; }
+.caption-lines.per-line:not(.vertical) .caption-glyphs { justify-content: center; }
 .caption-glyph { display: flex; flex: 0 0 auto; min-width: 1em; flex-direction: column; align-items: center; justify-content: flex-end; white-space: pre; text-shadow: 0 1px 2px #0008; }
 .caption-glyph .syllable { color: #fff; line-height: 1.5; min-height: 1.5em; }
 .caption-glyph .character { color: #fff; line-height: 1.1; font-weight: 650; }
@@ -92,6 +93,7 @@ button:hover:not(:disabled) { border-color: var(--accent); }
 .source-row > div { display: flex; gap: 7px; }
 .source-row input, .field-label input[type=password], .field-label input[type=url], .field-label input[type=text] { min-width: 0; height: 30px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 3px; color: var(--text); background: var(--surface-2); font-size: 11px; }
 .source-row input { flex: 1; }
+.source-row .source-error { color: var(--danger); }
 .field-label input[type=password], .field-label input[type=url], .field-label input[type=text] { display: block; width: 100%; margin-top: 5px; }
 .ai-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .ai-actions span { color: var(--subtle); font-size: 10px; }

@@ -12,13 +12,13 @@
     "build:ui": "node scripts/build-ui.cjs",
     "test:app": "node --test tests/*.test.cjs",
     "test:engine": "cargo test --manifest-path rust/Cargo.toml",
-    "start": "npm run build:engine && npm run build:ui && electron .",
-    "dev": "npm run build:engine && npm run build:ui && electron .",
-    "pack": "npm run build:engine && npm run build:ui && electron-builder --dir",
+    "start": "npm run build:engine && npm run build:ui && node scripts/start.cjs",
+    "dev": "npm run build:engine && npm run build:ui && node scripts/start.cjs",
+    "pack": "node scripts/package-app.cjs pack",
     "dist:setup": "npm run build:engine && npm run build:ui && node scripts/build-windows-setup.cjs",
     "dist:windows": "npm run dist:setup",
     "dist:linux": "npm run build:engine && electron-builder --linux AppImage deb --x64",
-    "dist": "npm run build:engine && npm run build:ui && electron-builder"
+    "dist": "node scripts/package-app.cjs dist"
   },
   "devDependencies": {
     "electron": "^33.2.1",
@@ -40,28 +40,12 @@
     "asarUnpack": [
       "node_modules/sherpa-onnx-*/**"
     ],
-    "win": {
-      "extraResources": [
-        {
-          "from": "rust/target/release/typesub-engine.exe",
-          "to": "typesub-engine.exe"
-        },
-        {
-          "from": "rust/target/release/typesub-elevate.exe",
-          "to": "typesub-elevate.exe"
-        },
-        {
-          "from": "windows/publish",
-          "to": "winui"
-        }
-      ],
-      "signAndEditExecutable": false,
-      "target": [
-        "nsis",
-        "portable"
-      ],
-      "artifactName": "TypeSub-${version}-${arch}.${ext}"
-    },
+    "extraResources": [
+      {
+        "from": "rust/THIRD-PARTY-LICENSES.txt",
+        "to": "licenses/Rust.txt"
+      }
+    ],
     "mac": {
       "target": "dmg",
       "extendInfo": {
@@ -108,16 +92,6 @@
         "tar",
         "bzip2"
       ]
-    },
-    "nsis": {
-      "artifactName": "TypeSub-Setup-${version}-${arch}.${ext}",
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "runAfterFinish": true
-    },
-    "portable": {
-      "artifactName": "TypeSub-Portable-${version}-${arch}.${ext}"
     }
   },
   "dependencies": {
