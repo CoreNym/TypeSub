@@ -26,6 +26,8 @@ public sealed partial class MainWindow : Window
     private string _statusEnglish = "Idle";
     private string _statusChinese = "待机";
     private string _overlayUrl = "";
+    private JsonNode? _overlayError;
+    private bool _retryingOverlay;
     private bool _english = true;
     private bool _loading = true;
     private bool _busy;
@@ -68,9 +70,12 @@ public sealed partial class MainWindow : Window
         _ = InitializeAsync();
     }
 
-    private void OpenStudio() => DispatcherQueue.TryEnqueue(() =>
+    internal void OpenStudio() => DispatcherQueue.TryEnqueue(() =>
     {
         AppWindow.Show();
+        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter
+            { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore();
         Activate();
     });
 
@@ -124,13 +129,7 @@ public sealed partial class MainWindow : Window
         };
         OpenLogsButton.Click += async (_, _) => await RunAsync(() => _bridge.CallAsync("open", "logs"));
         ClearButton.Click += async (_, _) => await ClearCaptionAsync();
-        CopyUrlButton.Click += (_, _) =>
-        {
-            var package = new DataPackage();
-            package.SetText(_overlayUrl);
-            Clipboard.SetContent(package);
-            SetStatus("OBS URL copied", "OBS URL 已复制");
-        };
+        CopyUrlButton.Click += async (_, _) => await CopyOrRetryOverlayAsync();
         RecognitionButton.Click += async (_, _) =>
         {
             if (_session is null) await StartRecognitionAsync();
@@ -210,11 +209,7 @@ public sealed partial class MainWindow : Window
             _settings = config?["settings"]?.DeepClone() as JsonObject ?? new JsonObject();
             foreach (var setting in DefaultSettings())
                 if (!_settings.ContainsKey(setting.Key)) _settings[setting.Key] = setting.Value?.DeepClone();
-            _overlayUrl = Value(_runtime?["overlayUrl"]);
-            ObsUrlBox.Text = _overlayUrl;
-            CopyUrlButton.IsEnabled = _overlayUrl.Length > 0;
-            SourceStatus.Text = _overlayUrl.Length > 0 ? L("Ready", "已就绪") : L("Unavailable", "不可用");
-            if (_overlayUrl.Length > 0) PreviewWebView.Source = new Uri(_overlayUrl);
+            ApplyOverlayInfo(_runtime);
             VersionText.Text = $"TypeSub v{Value(_runtime?["version"])} · WinUI 3";
             DataPathText.Text = Value(_runtime?["dataDir"]);
             LogPathText.Text = Value(_runtime?["logPath"]);
@@ -248,6 +243,50 @@ public sealed partial class MainWindow : Window
     private static bool IsTrue(JsonNode? node) => node?.ToJsonString() == "true";
     private static bool IsFalse(JsonNode? node) => node?.ToJsonString() == "false";
 
+    private void ApplyOverlayInfo(JsonNode? state)
+    {
+        _overlayUrl = Value(state?["overlayUrl"]);
+        _overlayError = state?["overlayError"];
+        ObsUrlBox.Text = _overlayUrl;
+        if (_overlayUrl.Length > 0) PreviewWebView.Source = new Uri(_overlayUrl);
+        UpdateOverlayStatus();
+    }
+
+    private void UpdateOverlayStatus()
+    {
+        var available = _overlayUrl.Length > 0;
+        var retryable = !available && _overlayError is not null;
+        var port = Value(_overlayError?["port"]);
+        CopyUrlButton.Content = retryable ? L("Retry", "重试") : L("Copy URL", "复制 URL");
+        CopyUrlButton.IsEnabled = !_retryingOverlay && (available || retryable);
+        SourceStatus.Text = available ? L("Ready", "已就绪")
+            : Value(_overlayError?["code"]) == "port-in-use" ? L($"Port {port} is in use", $"端口 {port} 已被占用")
+            : L("Unavailable", "不可用");
+    }
+
+    private async Task CopyOrRetryOverlayAsync()
+    {
+        if (_overlayUrl.Length > 0)
+        {
+            var package = new DataPackage();
+            package.SetText(_overlayUrl);
+            Clipboard.SetContent(package);
+            SetStatus("OBS URL copied", "OBS URL 已复制");
+            return;
+        }
+        if (_overlayError is null || _retryingOverlay) return;
+
+        _retryingOverlay = true;
+        UpdateOverlayStatus();
+        try { ApplyOverlayInfo(await _bridge.CallAsync("retryOverlay")); }
+        catch (Exception error) { SetStatus(error.Message, error.Message); }
+        finally
+        {
+            _retryingOverlay = false;
+            UpdateOverlayStatus();
+        }
+    }
+
     private void ShowPage(string page)
     {
         _page = page;
@@ -274,7 +313,6 @@ public sealed partial class MainWindow : Window
         PreviewTitle.Text = L("Live preview", "实时预览");
         ClearButton.Content = L("Clear", "清屏");
         SourceLabel.Text = L("OBS Browser Source URL", "OBS 浏览器来源 URL");
-        CopyUrlButton.Content = L("Copy URL", "复制 URL");
         TryButton.Content = L("Try it", "试一试");
         CanvasButton.Content = L("Caption canvas", "字幕画布");
         TestLabel.Text = L("Test caption", "测试字幕");
@@ -282,7 +320,7 @@ public sealed partial class MainWindow : Window
         ReplayButton.Content = L("Replay", "重播");
         MicLevelLabel.Text = L("Mic level", "麦克风电平");
         SourceStatusLabel.Text = L("Browser source", "浏览器来源");
-        SourceStatus.Text = _overlayUrl.Length > 0 ? L("Ready", "已就绪") : L("Unavailable", "不可用");
+        UpdateOverlayStatus();
         SettingsTitle.Text = L("Caption settings", "字幕参数");
         ResetButton.Content = L("Reset defaults", "恢复默认");
         InputTab.Header = L("Input", "输入");
@@ -591,9 +629,14 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            object payload = clear
-                ? new { apiKey = "" }
-                : new { apiKey = ApiKeyBox.Password.Length > 0 ? ApiKeyBox.Password : null, baseUrl = BaseUrlBox.Text, model = ModelBox.Text };
+            var payload = new Dictionary<string, string>();
+            if (clear) payload["apiKey"] = "";
+            else
+            {
+                payload["baseUrl"] = BaseUrlBox.Text;
+                payload["model"] = ModelBox.Text;
+                if (!string.IsNullOrWhiteSpace(ApiKeyBox.Password)) payload["apiKey"] = ApiKeyBox.Password;
+            }
             var result = await _bridge.CallAsync("ai", payload);
             if (!IsTrue(result?["ok"])) throw new InvalidOperationException(Value(result?["message"]));
             ApiKeyBox.Password = "";

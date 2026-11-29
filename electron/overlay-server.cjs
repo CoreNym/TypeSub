@@ -5,9 +5,11 @@ const crypto = require('node:crypto');
 
 function createOverlayServer(options = {}) {
   const token = options.token || crypto.randomBytes(24).toString('hex');
+  const port = Number.isInteger(options.port) && options.port > 0 && options.port <= 65535 ? options.port : 0;
   const assets = path.join(__dirname, '..', 'src');
   const clients = new Set();
   let current = { typed: '', syllables: [], cursor: false, visible: true, settings: {} };
+  let pendingStart;
   const files = {
     '/': ['overlay.html', 'text/html; charset=utf-8'],
     '/overlay.css': ['overlay.css', 'text/css; charset=utf-8'],
@@ -44,23 +46,26 @@ function createOverlayServer(options = {}) {
       res.writeHead(500).end();
     }
   });
+  const url = () => `http://127.0.0.1:${server.address().port}/overlay/${token}/`;
   return {
-    async start() {
-      const listen = (port) => new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(port, '127.0.0.1', () => {
-          server.removeListener('error', reject);
-          resolve();
-        });
-      });
-      try {
-        const port = options.port;
-        await listen(Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0);
-      } catch (error) {
-        if (error.code !== 'EADDRINUSE') throw error;
-        await listen(0);
+    start() {
+      if (!pendingStart) {
+        if (server.listening) return Promise.resolve(url());
+        pendingStart = new Promise((resolve, reject) => {
+          const onError = (error) => {
+            server.removeListener('listening', onListening);
+            reject(error);
+          };
+          const onListening = () => {
+            server.removeListener('error', onError);
+            resolve(url());
+          };
+          server.once('error', onError);
+          server.once('listening', onListening);
+          server.listen(port, '127.0.0.1');
+        }).finally(() => { pendingStart = undefined; });
       }
-      return `http://127.0.0.1:${server.address().port}/overlay/${token}/`;
+      return pendingStart;
     },
     publish(patch) {
       current = { ...current, ...patch };
@@ -77,4 +82,21 @@ function createOverlayServer(options = {}) {
   };
 }
 
-module.exports = { createOverlayServer };
+async function startConfiguredOverlay(overlay, readConfig, writeConfig, onError) {
+  let overlayUrl;
+  try {
+    overlayUrl = await overlay.start();
+  } catch (error) {
+    onError(error);
+    const overlayError = error.code === 'EADDRINUSE'
+      ? { code: 'port-in-use', port: error.port }
+      : { code: 'unavailable' };
+    return { overlayUrl: '', overlayError };
+  }
+  const config = readConfig();
+  const port = Number(new URL(overlayUrl).port || 80);
+  if (config.overlayPort !== port) writeConfig({ ...config, overlayPort: port });
+  return { overlayUrl, overlayError: null };
+}
+
+module.exports = { createOverlayServer, startConfiguredOverlay };

@@ -23,15 +23,10 @@ function glyphsForFrame(settings) {
     glyphs.push(glyph);
     index += [...segment].length;
   }
-  if (frame.cursor && settings.cursorBlink !== false) {
-    const cursor = document.createElement('span');
-    cursor.className = 'cursor';
-    glyphs.push(cursor);
-  }
   return glyphs;
 }
 
-function wrap(glyphs, boxes, vertical, lineLimit, pageLimit) {
+function wrap(glyphs, boxes, vertical, lineLimit, pageLimit, cursor, cursorBox) {
   const lines = [];
   let items = [];
   let length = 0;
@@ -40,7 +35,7 @@ function wrap(glyphs, boxes, vertical, lineLimit, pageLimit) {
     const box = boxes[index];
     const advance = vertical ? box.height : box.width;
     if (items.length && length + advance > lineLimit) {
-      lines.push({ items, depth });
+      lines.push({ items, depth, length });
       items = [];
       length = 0;
       depth = 0;
@@ -49,7 +44,7 @@ function wrap(glyphs, boxes, vertical, lineLimit, pageLimit) {
     length += advance;
     depth = Math.max(depth, vertical ? box.width : box.height);
   }
-  if (items.length) lines.push({ items, depth });
+  if (items.length) lines.push({ items, depth, length });
 
   // Slide by complete lines or columns as new text fills the source.
   let start = lines.length;
@@ -57,7 +52,19 @@ function wrap(glyphs, boxes, vertical, lineLimit, pageLimit) {
   while (start > 0 && used + lines[start - 1].depth <= pageLimit) {
     used += lines[--start].depth;
   }
-  return lines.slice(start);
+  const page = lines.slice(start);
+  if (cursor) {
+    const last = page.at(-1);
+    if (last) {
+      const advance = vertical ? cursorBox.height : cursorBox.width;
+      const cursorDepth = vertical ? cursorBox.width : cursorBox.height;
+      if (last.length + advance > lineLimit || cursorDepth > last.depth) cursor.classList.add('inset');
+      last.items.push(cursor);
+    } else if (!glyphs.length) {
+      page.push({ items: [cursor] });
+    }
+  }
+  return page;
 }
 
 function render() {
@@ -92,9 +99,12 @@ function render() {
   caption.className = `${direction} ${anchor}-anchor ${settings.centerMode === 'line' ? 'per-line' : 'block'}`;
 
   const glyphs = glyphsForFrame(settings);
-  measure.replaceChildren(...glyphs);
+  const cursor = frame.cursor && settings.cursorBlink !== false ? document.createElement('span') : null;
+  if (cursor) cursor.className = 'cursor';
+  measure.replaceChildren(...(cursor ? [...glyphs, cursor] : glyphs));
   let boxes = glyphs.map((glyph) => glyph.getBoundingClientRect());
-  const scale = boxes.reduce((ratio, box) => Math.min(ratio, contentWidth / (box.width || 1),
+  const scaleBoxes = !boxes.length && cursor ? [cursor.getBoundingClientRect()] : boxes;
+  const scale = scaleBoxes.reduce((ratio, box) => Math.min(ratio, contentWidth / (box.width || 1),
     contentHeight / (box.height || 1)), 1);
   if (scale < 1) {
     setFont(size * scale * .97);
@@ -105,7 +115,8 @@ function render() {
   tracks.className = 'tracks';
   const lineLimit = vertical ? contentHeight : contentWidth;
   const pageLimit = vertical ? contentWidth : contentHeight;
-  for (const line of wrap(glyphs, boxes, vertical, lineLimit, pageLimit)) {
+  const cursorBox = cursor?.getBoundingClientRect();
+  for (const line of wrap(glyphs, boxes, vertical, lineLimit, pageLimit, cursor, cursorBox)) {
     const track = document.createElement('div');
     track.className = 'track';
     track.append(...line.items);

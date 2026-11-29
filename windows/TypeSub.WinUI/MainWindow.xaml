@@ -68,7 +68,7 @@
               </StackPanel>
               <StackPanel Spacing="5" Grid.Column="1">
                 <TextBlock x:Name="SourceStatusLabel" Text="Browser source" />
-                <TextBlock x:Name="SourceStatus" Text="Starting" />
+                <TextBlock x:Name="SourceStatus" Text="Starting" TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
           </StackPanel>

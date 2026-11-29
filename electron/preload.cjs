@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer, clipboard } = require('electron');
 
 contextBridge.exposeInMainWorld('typeSub', {
   getRuntime: () => ipcRenderer.invoke('runtime-info'),
+  retryOverlay: () => ipcRenderer.invoke('retry-overlay'),
   downloadSpeechModel: () => ipcRenderer.invoke('speech-model-download'),
   startRecognition: (sampleRate) => ipcRenderer.invoke('speech-start', sampleRate),
   sendSpeechAudio: (id, samples) => ipcRenderer.send('speech-audio', id, samples),

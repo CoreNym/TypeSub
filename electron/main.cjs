@@ -1,28 +1,33 @@
 const { app, BrowserWindow, dialog, ipcMain, net, safeStorage, shell, Tray, Menu, nativeImage, screen, utilityProcess } = require('electron');
+
+if (process.platform === 'win32') {
+  app.whenReady().then(() => {
+    dialog.showErrorBox('TypeSub', app.isPackaged
+      ? 'Install the WinUI version of TypeSub for Windows.'
+      : 'Run npm start to build and launch TypeSub for Windows.');
+    app.exit(1);
+  });
+  return;
+}
+
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { spawn, execFile } = require('child_process');
-const { createOverlayServer } = require('./overlay-server.cjs');
+const { spawn } = require('child_process');
+const { createOverlayServer, startConfiguredOverlay } = require('./overlay-server.cjs');
 const { completionUrl } = require('./ai-caption.cjs');
 const { createCaptionPipeline } = require('./caption-pipeline.cjs');
 const { createSpeechModel } = require('./speech-model.cjs');
-const { createNativeBridge } = require('./native-bridge.cjs');
 
-const isWindows = process.platform === 'win32';
 const dataDir = path.join(app.getPath('appData'), 'TypeSub');
 const configPath = path.join(dataDir, 'config.json');
 const logPath = path.join(dataDir, 'typesub.log');
 let mainWindow;
 let tray;
 let engineProcess;
-let elevationRequest;
 let overlay;
-let overlayUrl;
+let overlayStatus;
 let recognition;
-let nativeBridge;
-let nativeEndpoint;
-let nativeWindow;
 let captionVisible = true;
 const speechModel = createSpeechModel(path.join(dataDir, 'models'), (url, options) => net.fetch(url, options));
 const captions = createCaptionPipeline({
@@ -74,60 +79,8 @@ function migrateAiKey(config) {
   delete config.ai.apiKey;
 }
 
-function isElevated() {
-  if (!isWindows) return process.getuid?.() === 0;
-  const helper = elevationHelperPath();
-  if (helper) {
-    return new Promise((resolve) => {
-      execFile(helper, ['--check'], { windowsHide: true }, (error) => resolve(!error));
-    });
-  }
-  return new Promise((resolve) => {
-    execFile('net', ['session'], { windowsHide: true }, (error) => resolve(!error));
-  });
-}
-
-function elevationHelperPath() {
-  const candidates = [
-    path.join(process.resourcesPath || '', 'typesub-elevate.exe'),
-    path.join(__dirname, '..', 'rust', 'target', 'release', 'typesub-elevate.exe'),
-    path.join(__dirname, '..', 'rust', 'target', 'debug', 'typesub-elevate.exe')
-  ];
-  return candidates.find((candidate) => fs.existsSync(candidate));
-}
-
-async function requestElevation() {
-  if (!isWindows) return { ok: false, message: '管理员提权只支持 Windows' };
-  if (await isElevated()) return { ok: true, alreadyElevated: true };
-  const helper = elevationHelperPath();
-  if (!helper) return { ok: false, message: '缺少 Rust 提权助手；请先运行 npm run build:engine' };
-  const args = [
-    process.execPath,
-    ...(!app.isPackaged ? [app.getAppPath()] : []),
-    '--typesub-elevated'
-  ];
-  return new Promise((resolve) => {
-    execFile(helper, args, { windowsHide: true }, (error, _stdout, stderr) => {
-      if (error) {
-        log(`UAC cancelled or failed: ${stderr?.trim() || error.message}`, 'WARN');
-        resolve({ ok: false, message: `管理员权限请求未完成：${stderr?.trim() || error.message}` });
-      } else {
-        resolve({ ok: true, relaunched: true });
-      }
-    });
-  });
-}
-
-function requestElevationOnce() {
-  if (!elevationRequest) {
-    elevationRequest = requestElevation().finally(() => { elevationRequest = null; });
-  }
-  return elevationRequest;
-}
-
 function speechStatus(status, data = {}) {
   mainWindow?.webContents.send('speech-event', { type: 'status', status, ...data });
-  nativeBridge?.publish('speech', { status, ...data });
 }
 
 function stopRecognition({ clear = true } = {}) {
@@ -148,16 +101,15 @@ async function startRecognition(sampleRate) {
   const modelDirectory = await speechModel.installedDirectory();
   if (!modelDirectory) return { ok: false, message: '请先下载语音模型。' };
   if (recognition) return { ok: false, message: '语音识别已在运行。' };
-  const platform = isWindows ? 'win' : process.platform;
   let nativeDir;
   try {
-    nativeDir = path.dirname(require.resolve(`sherpa-onnx-${platform}-${process.arch}/package.json`))
+    nativeDir = path.dirname(require.resolve(`sherpa-onnx-${process.platform}-${process.arch}/package.json`))
       .replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
   } catch {
     return { ok: false, message: '当前安装包不包含此系统架构的语音引擎。' };
   }
   const env = { ...process.env };
-  const libraryPath = isWindows ? 'PATH' : process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
+  const libraryPath = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
   env[libraryPath] = [nativeDir, env[libraryPath]].filter(Boolean).join(path.delimiter);
   const child = utilityProcess.fork(path.join(__dirname, 'speech-worker.cjs'), [modelDirectory], {
     env, serviceName: 'TypeSub Speech Recognition', stdio: 'pipe'
@@ -200,7 +152,7 @@ async function startRecognition(sampleRate) {
 }
 
 function engineBinaryPath() {
-  const binary = isWindows ? 'typesub-engine.exe' : 'typesub-engine';
+  const binary = 'typesub-engine';
   const candidates = [
     path.join(process.resourcesPath || '', binary),
     path.join(__dirname, '..', 'rust', 'target', 'release', binary),
@@ -227,7 +179,6 @@ function startEngine() {
       try {
         const message = JSON.parse(line);
         mainWindow?.webContents.send('engine-frame', message);
-        if (message.event === 'frame') nativeBridge?.publish('frame', message);
         if (message.event === 'frame') overlay?.publish({
           typed: message.typed || '', syllables: message.syllables || [], cursor: Boolean(message.cursor)
         });
@@ -313,34 +264,13 @@ async function createWindow() {
 }
 
 function openStudio() {
-  if (!isWindows) {
-    if (mainWindow) mainWindow.show();
-    else createWindow();
-    return;
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  } else {
+    createWindow();
   }
-  if (!nativeEndpoint) return;
-  if (nativeWindow && !nativeWindow.killed && nativeWindow.exitCode === null) {
-    nativeBridge.publish('activate', {});
-    return;
-  }
-  const binary = app.isPackaged
-    ? path.join(process.resourcesPath, 'winui', 'TypeSub.WinUI.exe')
-    : path.join(__dirname, '..', 'windows', 'TypeSub.WinUI', 'bin', 'Release', 'net8.0-windows10.0.19041.0', 'win-x64', 'TypeSub.WinUI.exe');
-  if (!fs.existsSync(binary)) {
-    log(`WinUI frontend missing: ${binary}`, 'ERROR');
-    dialog.showErrorBox('TypeSub', `WinUI frontend is missing:\n${binary}\n\nRun npm run build:ui and restart TypeSub.`);
-    return;
-  }
-  nativeWindow = spawn(binary, [nativeEndpoint.url, nativeEndpoint.token], { windowsHide: false, stdio: 'ignore' });
-  nativeWindow.on('error', (error) => {
-    log(`WinUI frontend failed: ${error.message}`, 'ERROR');
-    dialog.showErrorBox('TypeSub', `WinUI frontend could not start: ${error.message}`);
-    nativeWindow = null;
-  });
-  nativeWindow.on('exit', () => {
-    nativeWindow = null;
-    stopRecognition();
-  });
 }
 
 function createTray() {
@@ -359,43 +289,45 @@ function updateTrayMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: english ? 'Open studio' : '打开控制台', click: openStudio },
     { label: english ? 'Show/hide captions' : '显示/隐藏字幕', click: () => {
-      if (isWindows && nativeBridge) nativeBridge.publish('hotkey', 'toggleCanvas');
-      else mainWindow?.webContents.send('hotkey', 'toggleCanvas');
+      mainWindow?.webContents.send('hotkey', 'toggleCanvas');
     } },
     { label: english ? 'Pause/resume recognition' : '暂停/恢复识别', click: () => {
-      if (isWindows && nativeBridge) nativeBridge.publish('hotkey', 'toggleRecognition');
-      else mainWindow?.webContents.send('hotkey', 'toggleRecognition');
+      mainWindow?.webContents.send('hotkey', 'toggleRecognition');
     } },
     { type: 'separator' },
     { label: english ? 'Quit TypeSub' : '退出 TypeSub', click: () => { app.isQuitting = true; app.quit(); } }
   ]));
 }
 
-app.whenReady().then(async () => {
+async function retryOverlay() {
+  overlayStatus = await startConfiguredOverlay(overlay, readConfig, writeConfig, (error) => {
+    log(`OBS browser source could not start: ${error.message}`, 'ERROR');
+  });
+  return overlayStatus;
+}
+
+async function start() {
   ensureDirs();
   const config = readConfig();
   if (!/^[a-f\d]{48}$/.test(config.overlayToken || '')) config.overlayToken = crypto.randomBytes(24).toString('hex');
   try { migrateAiKey(config); } catch { log('Unable to migrate AI API key to OS storage', 'WARN'); }
-  overlay = createOverlayServer({ token: config.overlayToken, port: config.overlayPort });
-  try {
-    overlayUrl = await overlay.start();
-    config.overlayPort = Number(new URL(overlayUrl).port);
-  } catch (error) {
-    log(`OBS browser source could not start: ${error.message}`, 'ERROR');
-    overlay = undefined;
-  }
   writeConfig(config);
+  overlay = createOverlayServer({ token: config.overlayToken, port: config.overlayPort });
+  await retryOverlay();
   applyCaptionSettings(config.settings || {});
   startEngine();
-  if (isWindows) {
-    nativeBridge = createNativeBridge(nativeActions);
-    nativeEndpoint = await nativeBridge.start();
-    openStudio();
-  } else {
-    await createWindow();
-  }
+  await createWindow();
   try { createTray(); } catch (error) { log(`System tray unavailable: ${error.message}`, 'WARN'); }
-});
+}
+
+if (process.platform === 'linux' && !app.requestSingleInstanceLock()) {
+  app.exit(0);
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) openStudio();
+  });
+  app.whenReady().then(start);
+}
 
 app.on('activate', () => {
   openStudio();
@@ -412,8 +344,6 @@ app.on('before-quit', (event) => {
   app.isQuitting = true;
   stopRecognition();
   overlay?.close();
-  nativeBridge?.close();
-  nativeWindow?.kill();
   stopEngine();
   log('application stopped');
 });
@@ -421,21 +351,20 @@ app.on('before-quit', (event) => {
 async function runtimeInfo() {
   const config = readConfig();
   const ai = getAiConfig();
-  const [elevated, model] = await Promise.all([isElevated(), speechModel.status()]);
   return {
-    elevated,
-    isWindows,
+    elevated: process.getuid?.() === 0,
+    isWindows: false,
     version: app.getVersion(),
     firstRun: !config.onboarded,
     dataDir,
     logPath,
-    overlayUrl,
+    ...overlayStatus,
     config: {
       language: config.language || (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en'),
       settings: config.settings || {},
       ai: { baseUrl: ai.baseUrl || '', model: ai.model || '', hasKey: Boolean(ai.apiKey) }
     },
-    speechModel: model
+    speechModel: await speechModel.status()
   };
 }
 
@@ -443,7 +372,6 @@ async function downloadModel() {
   try {
     await speechModel.download((progress) => {
       mainWindow?.webContents.send('speech-event', { type: 'download', progress });
-      nativeBridge?.publish('download', progress);
     });
     return { ok: true, model: await speechModel.status() };
   } catch (error) {
@@ -536,42 +464,8 @@ function openPath(target) {
   return '';
 }
 
-async function requestAdmin() {
-  const result = await requestElevationOnce();
-  if (result.relaunched) {
-    setTimeout(() => {
-      app.isQuitting = true;
-      app.quit();
-    }, 150);
-  }
-  return result;
-}
-
-const nativeActions = {
-  runtime: runtimeInfo,
-  download: downloadModel,
-  start: startSpeech,
-  stop: stopSpeech,
-  settings: saveSettings,
-  language: saveLanguage,
-  ai: saveAiConfig,
-  caption: submitCaption,
-  visible: setCaptionVisible,
-  open: openPath,
-  admin: requestAdmin,
-  audio(id, base64) {
-    const buffer = Buffer.from(base64, 'base64');
-    if (buffer.length > 40000 || buffer.length % 4) return { ok: false };
-    const samples = new Float32Array(buffer.length / 4);
-    for (let i = 0; i < samples.length; i++) samples[i] = buffer.readFloatLE(i * 4);
-    sendSpeechAudio(id, samples);
-    return { ok: true };
-  },
-  focus() { return { ok: true }; },
-  state() { return { recognition: Boolean(recognition), visible: captionVisible }; }
-};
-
 ipcMain.handle('runtime-info', runtimeInfo);
+ipcMain.handle('retry-overlay', retryOverlay);
 ipcMain.handle('speech-model-download', downloadModel);
 ipcMain.handle('speech-start', (_event, sampleRate) => startSpeech(sampleRate));
 ipcMain.on('speech-audio', (event, id, samples) => {
@@ -584,4 +478,4 @@ ipcMain.handle('set-ai-config', (_event, next) => saveAiConfig(next));
 ipcMain.handle('submit-caption', (_event, value) => submitCaption(value));
 ipcMain.handle('set-caption-visible', (_event, visible) => setCaptionVisible(visible));
 ipcMain.handle('open-path', (_event, target) => openPath(target));
-ipcMain.handle('request-admin', requestAdmin);
+ipcMain.handle('request-admin', () => ({ ok: false, message: '管理员提权只支持 Windows' }));
