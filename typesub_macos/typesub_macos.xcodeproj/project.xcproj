@@ -21,6 +21,7 @@
   ],
   "files": [
     { "kind": "folder", "path": "typesub_macos", "target-membership": [ "typesub_macos" ] },
+    { "kind": "folder", "path": "../src", "target-membership": [ "typesub_macos" ] },
     {
       "kind": "group",
       "name": "Products",
@@ -54,7 +55,7 @@
         "DEVELOPMENT_TEAM": "3U29DAJ755",
         "ENABLE_APP_SANDBOX": "YES",
         "ENABLE_PREVIEWS": "YES",
-        "ENABLE_USER_SELECTED_FILES": "readonly",
+        "ENABLE_USER_SELECTED_FILES": "readwrite",
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_KEY_CFBundleDisplayName": "TypeSub",
         "INFOPLIST_KEY_NSMicrophoneUsageDescription": "TypeSub uses the microphone to create live captions on this Mac.",

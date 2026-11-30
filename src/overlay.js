@@ -97,7 +97,6 @@ function render() {
   const direction = ['left', 'right'].includes(settings.direction) ? settings.direction : 'center';
   const anchor = ['center', 'bottom'].includes(settings.verticalAnchor) ? settings.verticalAnchor : 'top';
   caption.className = `${direction} ${anchor}-anchor ${settings.centerMode === 'line' ? 'per-line' : 'block'}`;
-
   const glyphs = glyphsForFrame(settings);
   const cursor = frame.cursor && settings.cursorBlink !== false ? document.createElement('span') : null;
   if (cursor) cursor.className = 'cursor';

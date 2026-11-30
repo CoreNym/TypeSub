@@ -122,7 +122,7 @@ function build(unpacked) {
     for (const file of ['windows-service.cjs', 'native-bridge.cjs', 'overlay-server.cjs', 'caption-pipeline.cjs', 'ai-caption.cjs', 'speech-model.cjs', 'speech-worker.cjs']) {
       copy(path.join(root, 'electron', file), path.join(runtime, 'electron', file));
     }
-    for (const file of ['overlay.html', 'overlay.css', 'overlay.js']) {
+    for (const file of ['index.html', 'styles.css', 'app.js', 'i18n.js', 'native-host.js', 'overlay.html', 'overlay.css', 'overlay.js']) {
       copy(path.join(root, 'src', file), path.join(runtime, 'src', file));
     }
     for (const name of ['@primno/dpapi', 'node-gyp-build', 'sherpa-onnx-node', 'sherpa-onnx-win-x64']) {

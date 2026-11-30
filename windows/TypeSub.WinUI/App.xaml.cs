@@ -82,7 +82,7 @@ public partial class App : Application
             if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(token))
                 throw new InvalidOperationException("The TypeSub Windows service returned an invalid endpoint.");
 
-            _window = new MainWindow(new BridgeClient(endpoint, token));
+            _window = new MainWindow(new BridgeClient(endpoint, token), Path.Combine(appRoot, "src"));
             _dispatcher = _window.DispatcherQueue;
             _service.Exited += (_, _) => _dispatcher?.TryEnqueue(() =>
             {

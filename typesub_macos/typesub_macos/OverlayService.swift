@@ -19,24 +19,11 @@ final class OverlayService {
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var subscribers: Set<ObjectIdentifier> = []
     private var snapshot: [String: Any] = ["typed": "", "syllables": [String](), "cursor": false, "visible": true, "settings": [String: Any]()]
-    private let html = """
-    <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
-    *{box-sizing:border-box}html,body,#stage{width:100%;height:100%;margin:0;overflow:hidden}body{background:transparent}#stage{position:relative;background:transparent}#caption{position:absolute;inset:3%;display:flex;align-content:flex-end;justify-content:center;flex-wrap:wrap}.glyph{position:relative;display:inline-flex;flex-direction:column;align-items:center;white-space:pre;font-weight:650;line-height:1.18;-webkit-text-stroke:var(--outline) var(--outline-color);paint-order:stroke fill}.pinyin{font-size:var(--pinyin-size);line-height:1.1;min-height:1.1em;-webkit-text-stroke:0}.character{font-size:.56em}.vertical{writing-mode:vertical-rl;align-content:start}.left{justify-content:flex-start}.right{justify-content:flex-end}.center{justify-content:center}
-    .cursor { flex: none; inline-size: .06em; block-size: 1em; background: currentColor; animation: blink 1s step-end infinite; }
-    .cursor.inset { position: absolute; inset-inline-end: 0; inset-block-end: 0; max-block-size: 100%; }
-    .vertical .cursor.inset { inset-block-start: 0; margin-block: auto; }
-    @keyframes blink { 50% { opacity: 0; } }
-    </style></head><body><main id="stage"><div id="caption"></div></main><script>
-    const cap=document.querySelector('#caption'),stage=document.querySelector('#stage');const source=new EventSource('./events');source.onmessage=e=>{const f=JSON.parse(e.data),s=f.settings||{};stage.hidden=!f.visible;stage.style.background=s.backgroundMode==='green'?'#18d27b':s.backgroundMode==='black'?'#060908':s.backgroundMode==='custom'?(s.backgroundColor||'#18d27b'):'transparent';cap.className=[s.orientation==='vertical'?'vertical':'',s.direction||'center'].join(' ');cap.style.color=s.textColor||'#fff';cap.style.fontFamily=JSON.stringify(s.fontFamily||'-apple-system')+',sans-serif';cap.style.fontSize=Math.min(+(s.fontSize||64),innerWidth,innerHeight)+'px';cap.style.setProperty('--outline',(s.outlineWidth??3)+'px');cap.style.setProperty('--outline-color',s.outlineColor||'#081019');cap.style.setProperty('--pinyin-size',Math.max(.35,Math.min(.75,(+(s.pinyinSize||55))/100))+'em');cap.replaceChildren();[...f.typed].forEach((ch,i)=>{const g=document.createElement('span');g.className='glyph';if(s.pinyin!==false){const p=document.createElement('span');p.className='pinyin';p.textContent=f.syllables?.[i]||'';g.append(p)}const c=document.createElement('span');c.className='character';c.textContent=ch;g.append(c);cap.append(g)});
-        if (f.cursor && s.cursorBlink !== false) {
-            const lastGlyph = cap.lastElementChild;
-            const cursor = document.createElement('i');
-            cursor.className = lastGlyph ? 'cursor inset' : 'cursor';
-            (lastGlyph || cap).append(cursor);
-        }
-    };
-    </script></body></html>
-    """
+    private let assetTypes = [
+        "": ("overlay.html", "text/html; charset=utf-8"),
+        "overlay.css": ("overlay.css", "text/css; charset=utf-8"),
+        "overlay.js": ("overlay.js", "text/javascript; charset=utf-8")
+    ]
 
     private init() {
         let preferences = UserDefaults.standard
@@ -186,7 +173,7 @@ final class OverlayService {
         guard parts.count >= 2, parts[0] == "GET" else { send("404 Not Found", body: Data(), type: "text/plain", on: connection); return }
         let prefix = "/overlay/\(token)/"
         guard parts[1].hasPrefix(prefix) else { send("404 Not Found", body: Data(), type: "text/plain", on: connection); return }
-        let route = String(parts[1].dropFirst(prefix.count))
+        let route = String(parts[1].dropFirst(prefix.count).prefix { $0 != "?" })
         if route == "events" {
             let header = Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\nretry: 1000\ndata: \(json(snapshot))\n\n".utf8)
             connection.send(content: header, completion: .contentProcessed { error in
@@ -195,15 +182,17 @@ final class OverlayService {
             subscribers.insert(id)
             // An SSE client sends no more requests on this connection. Observe EOF even when captions are idle.
             connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in connection.cancel() }
-        } else if route.isEmpty {
-            send("200 OK", body: Data(html.utf8), type: "text/html; charset=utf-8", on: connection)
+        } else if let (name, type) = assetTypes[route],
+                  let file = Bundle.main.resourceURL?.appendingPathComponent(name),
+                  let data = try? Data(contentsOf: file) {
+            send("200 OK", body: data, type: type, on: connection)
         } else {
             send("404 Not Found", body: Data(), type: "text/plain", on: connection)
         }
     }
 
     private func send(_ status: String, body: Data, type: String, on connection: NWConnection) {
-        var response = Data("HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n".utf8)
+        var response = Data("HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'\r\nConnection: close\r\n\r\n".utf8)
         response.append(body)
         connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
     }
