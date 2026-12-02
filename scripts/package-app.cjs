@@ -27,6 +27,12 @@ function packageApp(mode, args = [], { platform = process.platform, npm = proces
   return run('electron-builder', mode === 'pack' ? ['--dir', ...args] : args);
 }
 
+function beforePack({ electronPlatformName }) {
+  if (electronPlatformName === 'win32') {
+    throw new Error('TypeSub for Windows uses WinUI. Run npm run dist:windows on Windows x64.');
+  }
+}
+
 if (require.main === module) {
   try {
     const [mode, ...args] = process.argv.slice(2);
@@ -37,4 +43,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { packageApp };
+module.exports = { packageApp, beforePack };

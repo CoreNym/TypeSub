@@ -58,6 +58,14 @@ test('Windows dist builds the WinUI installer and pack builds the unpacked WinUI
   ]);
 });
 
+test('Electron Builder rejects explicit Windows targets and allows other targets', () => {
+  const { build } = require('../package.json');
+  const { beforePack } = require(path.resolve(__dirname, '..', build.beforePack));
+  assert.throws(() => beforePack({ electronPlatformName: 'win32' }), /npm run dist:windows/);
+  assert.doesNotThrow(() => beforePack({ electronPlatformName: 'linux' }));
+  assert.doesNotThrow(() => beforePack({ electronPlatformName: 'darwin' }));
+});
+
 function makePackFixture(t) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'typesub-winpack-')));
   t.after(() => {

@@ -21,16 +21,16 @@
     "dist": "node scripts/package-app.cjs dist"
   },
   "devDependencies": {
-    "electron": "^33.2.1",
+    "electron": "^45.6.0",
     "electron-builder": "^25.1.8"
   },
   "build": {
     "appId": "com.typesub.desktop",
     "productName": "TypeSub",
+    "beforePack": "./scripts/package-app.cjs",
     "directories": {
       "output": "release"
     },
-    "electronDist": "node_modules/electron/dist",
     "files": [
       "electron/**/*",
       "!electron/camera-component.cjs",
@@ -97,8 +97,5 @@
   "dependencies": {
     "@primno/dpapi": "^2.0.1",
     "sherpa-onnx-node": "2.0.2"
-  },
-  "allowScripts": {
-    "electron@33.4.11": true
   }
 }

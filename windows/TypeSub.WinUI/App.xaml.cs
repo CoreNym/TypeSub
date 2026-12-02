@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -35,6 +37,7 @@ public partial class App : Application
             _instanceSignal = InstanceSignal.Register();
             if (_instanceSignal is null)
             {
+                NotifyElevatedDuplicate();
                 Exit();
                 return;
             }
@@ -79,7 +82,7 @@ public partial class App : Application
             if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(token))
                 throw new InvalidOperationException("The TypeSub Windows service returned an invalid endpoint.");
 
-            _window = new MainWindow(new BridgeClient(endpoint, token));
+            _window = new MainWindow(new BridgeClient(endpoint, token), Path.Combine(appRoot, "src"));
             _dispatcher = _window.DispatcherQueue;
             _service.Exited += (_, _) => _dispatcher?.TryEnqueue(() =>
             {
@@ -125,6 +128,17 @@ public partial class App : Application
     private static bool IsAppRoot(string directory) =>
         File.Exists(Path.Combine(directory, "electron", "windows-service.cjs")) &&
         File.Exists(Path.Combine(directory, "package.json"));
+
+    private static void NotifyElevatedDuplicate()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return;
+
+        var message = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh"
+            ? "TypeSub 已在运行。请在现有窗口的「组件」页查看或请求管理员权限，或者从托盘退出 TypeSub 后重新启动。"
+            : "TypeSub is already running. Check or request administrator access under Components, or quit TypeSub from the system tray and launch it again.";
+        MessageBoxW(IntPtr.Zero, message, "TypeSub", 0x40);
+    }
 
     private static void ShowError(string message)
     {

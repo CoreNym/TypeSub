@@ -88,3 +88,33 @@ test('manual caption input submits only committed composition text', () => {
     { value: '\u4f60', replaying: undefined }
   ]);
 });
+
+test('the same studio adapter routes requests through both native window hosts', async () => {
+  const source = rendererSource('native-host.js');
+  for (const platform of ['mac', 'windows']) {
+    const requests = [];
+    const classes = new Set();
+    const host = { postMessage: (message) => requests.push(message) };
+    const window = {};
+    let receive;
+    if (platform === 'mac') window.webkit = { messageHandlers: { typeSub: host } };
+    else window.chrome = { webview: { ...host, addEventListener: (_, callback) => { receive = (data) => callback({ data }); } } };
+    vm.runInNewContext(source, { window, document: { documentElement: { classList: classes } } });
+    if (platform === 'mac') receive = window.receiveTypeSub;
+
+    const runtime = window.typeSub.getRuntime();
+    const save = window.typeSub.saveAiConfig({ model: 'caption-model', apiKey: undefined });
+    assert.deepEqual(requests.map(({ method }) => method), ['runtime', 'ai']);
+    assert.equal(Object.hasOwn(requests[1].args[0], 'apiKey'), false);
+    receive({ type: 'response', id: requests[1].id, error: 'Could not save' });
+    receive({ type: 'response', id: requests[0].id, data: { version: '1.0' } });
+    await assert.rejects(save, /Could not save/);
+    assert.deepEqual(await runtime, { version: '1.0' });
+
+    const frames = [];
+    window.typeSub.onEngineFrame((frame) => frames.push(frame));
+    receive({ type: 'frame', data: { typed: '字幕' } });
+    assert.deepEqual(frames, [{ typed: '字幕' }]);
+    assert.equal(classes.has('native-windows'), platform === 'windows');
+  }
+});

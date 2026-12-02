@@ -3,7 +3,8 @@ import AudioToolbox
 import CoreAudio
 import CryptoKit
 import Security
-import SwiftUI
+import Foundation
+import Observation
 
 struct CaptionSettings: Codable {
     var orientation = "horizontal"
@@ -41,6 +42,8 @@ final class CaptionSession {
 
     var status = "准备就绪"
     var isListening = false
+    private(set) var isStarting = false
+    private(set) var microphoneLevel = 0
     var sourceText = ""
     var visibleText = ""
     var errorMessage: String?
@@ -55,7 +58,9 @@ final class CaptionSession {
     var aiModel = UserDefaults.standard.string(forKey: "ai.model") ?? ""
     var hasAIKey = false
     var aiStatus = "未设置，使用原文"
-    var interfaceLanguage = UserDefaults.standard.string(forKey: "interface.language") ?? "zh-CN"
+    var interfaceLanguage = UserDefaults.standard.string(forKey: "interface.language") ?? "zh-CN" {
+        didSet { UserDefaults.standard.set(interfaceLanguage, forKey: "interface.language") }
+    }
     var captionVisible = true
     var modelInstalled = false
     var isInstallingModel = false
@@ -179,14 +184,6 @@ final class CaptionSession {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    var pinyinText: String {
-        guard settings.pinyin, !visibleText.isEmpty else { return "" }
-        return visibleText.map { character in
-            let pinyin = String(character).applyingTransform(.toLatin, reverse: false) ?? ""
-            return settings.tone ? pinyin : (pinyin.applyingTransform(.stripDiacritics, reverse: false) ?? pinyin)
-        }.joined(separator: " ")
-    }
-
     var syllables: [String] {
         visibleText.map { character in
             let pinyin = String(character).applyingTransform(.toLatin, reverse: false) ?? ""
@@ -195,27 +192,27 @@ final class CaptionSession {
     }
 
     func start() {
-        guard !isListening else { return }
+        Task { await startFromStudio() }
+    }
+
+    func startFromStudio() async {
+        guard !isListening, !isStarting else { return }
         errorMessage = nil
         guard modelInstalled else {
             fail("请先在“输入”页面下载并安装本地语音模型。安装后无需 Apple Speech 或 Siri。")
             return
         }
+        isStarting = true
+        defer { isStarting = false }
         status = "正在请求麦克风权限"
-        requestMicrophone { [weak self] granted in
-            guard let session = self else { return }
-            Task { @MainActor [session, granted] in
-                guard granted else {
-                    session.fail("请在“系统设置 → 隐私与安全性 → 麦克风”中允许 TypeSub 使用麦克风。")
-                    return
-                }
-                session.startRecognition()
-            }
+        let granted = await withCheckedContinuation { continuation in
+            AVAudioApplication.requestRecordPermission { continuation.resume(returning: $0) }
         }
-    }
-
-    private func requestMicrophone(_ completion: @escaping @Sendable (Bool) -> Void) {
-        AVAudioApplication.requestRecordPermission(completionHandler: completion)
+        guard granted else {
+            fail("请在“系统设置 → 隐私与安全性 → 麦克风”中允许 TypeSub 使用麦克风。")
+            return
+        }
+        startRecognition()
     }
 
     private func startRecognition() {
@@ -238,8 +235,20 @@ final class CaptionSession {
             audioConverter = converter
             speechEngine.start(modelDirectory: Self.speechModelDirectory)
             let speechEngine = self.speechEngine
-            input.installTap(onBus: 0, bufferSize: 1_024, format: format) { @Sendable buffer, _ in
+            let levelInterval = max(1, AVAudioFramePosition(format.sampleRate / 8))
+            input.installTap(onBus: 0, bufferSize: 1_024, format: format) { @Sendable [weak self] buffer, timestamp in
                 Self.convertAudio(buffer, using: converter, speechEngine: speechEngine)
+                let length = Int(buffer.frameLength)
+                guard length > 0, timestamp.isSampleTimeValid,
+                      timestamp.sampleTime % levelInterval < length,
+                      let channel = buffer.floatChannelData?.pointee else { return }
+                let samples = UnsafeBufferPointer(start: channel, count: length)
+                let meanSquare = samples.reduce(0) { $0 + Double($1 * $1) } / Double(length)
+                let level = Int(min(100, (sqrt(meanSquare) * 300).rounded()))
+                Task { @MainActor [weak self] in
+                    guard let self, self.isListening else { return }
+                    self.microphoneLevel = level
+                }
             }
             hasAudioTap = true
             audioEngine.prepare()
@@ -315,12 +324,6 @@ final class CaptionSession {
         overlay.stop()
     }
 
-    func demo() {
-        if isListening { stop() }
-        status = "演示字幕"
-        setCaption("欢迎来到 TypeSub，实时字幕正在逐字显示。")
-    }
-
     func setCaptionVisible(_ visible: Bool) {
         captionVisible = visible
         publish()
@@ -333,22 +336,6 @@ final class CaptionSession {
     func update(_ change: (inout CaptionSettings) -> Void) {
         var next = settings
         change(&next)
-        settings = next
-    }
-
-    func resetSettings() { settings = CaptionSettings() }
-
-    func applyPreset(_ name: String) {
-        var next = settings
-        next.preset = name
-        switch name {
-        case "voice":
-            next.direction = "left"; next.orientation = "horizontal"; next.fontSize = 56; next.outlineWidth = 2; next.backgroundMode = "green"; next.pinyin = false
-        case "teaching":
-            next.direction = "right"; next.orientation = "vertical"; next.fontSize = 58; next.outlineWidth = 3; next.backgroundMode = "black"; next.pinyin = true
-        default:
-            next.direction = "center"; next.orientation = "horizontal"; next.fontSize = 64; next.outlineWidth = 3; next.backgroundMode = "green"; next.pinyin = true
-        }
         settings = next
     }
 
@@ -400,14 +387,14 @@ final class CaptionSession {
         return nil
     }
 
-    func saveAI(apiKey: String?) {
+    private func saveAI(apiKey: String?) -> Bool {
         let base = aiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let components = URLComponents(string: base),
               ["https", "http"].contains(components.scheme?.lowercased() ?? ""),
               components.user == nil, components.password == nil, components.query == nil, components.fragment == nil,
               components.scheme?.lowercased() != "http" || ["localhost", "127.0.0.1", "[::1]"].contains(components.host ?? "") else {
             aiStatus = "Base URL 无效（远程地址必须使用 HTTPS）"
-            return
+            return false
         }
         if let apiKey {
             if apiKey.isEmpty { deleteKeychainKey() }
@@ -419,6 +406,18 @@ final class CaptionSession {
         aiModel = aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
         hasAIKey = keychainKey() != nil
         aiStatus = hasAIKey && !aiModel.isEmpty ? "AI 优化已启用" : "未设置，使用原文"
+        return true
+    }
+
+    func saveStudioAI(baseURL: String?, model: String?, apiKey: String?) -> [String: Any] {
+        let previous = (aiBaseURL, aiModel)
+        aiBaseURL = baseURL ?? aiBaseURL
+        aiModel = model ?? aiModel
+        guard saveAI(apiKey: apiKey) else {
+            (aiBaseURL, aiModel) = previous
+            return ["ok": false, "message": aiStatus]
+        }
+        return ["ok": true, "hasKey": hasAIKey, "model": aiModel]
     }
 
     private func optimizeCaption(_ text: String) async {
@@ -519,6 +518,7 @@ final class CaptionSession {
     }
 
     private func stopAudio() {
+        microphoneLevel = 0
         if hasAudioTap {
             audioEngine.inputNode.removeTap(onBus: 0)
             hasAudioTap = false
@@ -549,455 +549,4 @@ private enum SpeechModelError: LocalizedError {
         case .extract: "模型解压失败，请检查磁盘空间后重试。"
         }
     }
-}
-
-private extension Color {
-    init(hex: String) {
-        let value = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        let number = UInt64(value, radix: 16) ?? 0xFFFFFF
-        self.init(.sRGB,
-                  red: Double((number >> 16) & 0xFF) / 255,
-                  green: Double((number >> 8) & 0xFF) / 255,
-                  blue: Double(number & 0xFF) / 255,
-                  opacity: 1)
-    }
-
-    var hexString: String {
-        guard let components = NSColor(self).usingColorSpace(.deviceRGB)?.cgColor.components,
-              components.count >= 3 else { return "#ffffff" }
-        return String(format: "#%02x%02x%02x", Int(components[0] * 255), Int(components[1] * 255), Int(components[2] * 255))
-    }
-}
-
-struct ContentView: View {
-    @State private var session: CaptionSession
-    @State private var selectedTab = "工作台"
-    @State private var manualText = ""
-    @State private var aiKeyDraft = ""
-
-    private let ink = Color(red: 0.12, green: 0.17, blue: 0.20)
-    private let mint = Color(red: 0.12, green: 0.53, blue: 0.43)
-
-    init(session: CaptionSession) {
-        _session = State(initialValue: session)
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    header
-                    if selectedTab == "工作台" { workspace } else { settingsPage }
-                }
-                .padding(.horizontal, 34)
-                .padding(.vertical, 30)
-                .frame(maxWidth: 900, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
-            }
-        }
-        .frame(minWidth: 940, minHeight: 680)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .preferredColorScheme(.light)
-        .onAppear { session.listMicrophones() }
-        .alert("TypeSub", isPresented: Binding(get: { session.errorMessage != nil }, set: { if !$0 { session.errorMessage = nil } })) {
-            Button("好", role: .cancel) { session.errorMessage = nil }
-        } message: {
-            Text(session.errorMessage ?? "")
-        }
-    }
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 11) {
-                Image(systemName: "captions.bubble.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(mint, in: RoundedRectangle(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("TypeSub").font(.system(size: 16, weight: .bold))
-                    Text("实时字幕工作台").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.bottom, 24)
-
-            ForEach([("工作台", "rectangle.grid.2x2"), ("外观", "textformat"), ("输入", "mic"), ("AI 优化", "sparkles"), ("预设", "square.grid.2x2"), ("诊断", "stethoscope")], id: \.0) { title, icon in
-                Button { selectedTab = title } label: {
-                    Label(title, systemImage: icon)
-                        .font(.system(size: 13, weight: selectedTab == title ? .semibold : .regular))
-                        .foregroundStyle(selectedTab == title ? ink : .secondary)
-                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .background(selectedTab == title ? Color.black.opacity(0.055) : .clear, in: RoundedRectangle(cornerRadius: 9))
-                }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .buttonStyle(.plain)
-            }
-            Spacer()
-            HStack(spacing: 8) {
-                Circle().fill(session.isListening ? mint : .gray.opacity(0.55)).frame(width: 7, height: 7)
-                Text(session.status).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .padding(.horizontal, 10).padding(.bottom, 8)
-        }
-        .padding(18)
-        .frame(width: 206)
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .trailing) { Rectangle().fill(.black.opacity(0.06)).frame(width: 1) }
-    }
-
-    private var header: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(selectedTab).font(.system(size: 25, weight: .bold)).foregroundStyle(ink)
-                Text(selectedTab == "工作台" ? "管理实时识别与字幕输出" : "调整 TypeSub 的字幕偏好")
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Label("本地优先", systemImage: "lock.shield")
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(mint)
-                .padding(.horizontal, 11).padding(.vertical, 7)
-                .glassEffect(.regular, in: Capsule())
-        }
-    }
-
-    private var workspace: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            if !session.modelInstalled {
-                firstRunCard
-            }
-            HStack(spacing: 14) {
-                Button {
-                    if session.isListening { session.stop() }
-                    else if session.modelInstalled { session.start() }
-                    else { selectedTab = "输入" }
-                } label: {
-                    Label(session.isListening ? "停止识别" : session.modelInstalled ? "开始识别" : "安装模型", systemImage: session.isListening ? "stop.fill" : session.modelInstalled ? "mic.fill" : "arrow.down.circle")
-                        .frame(width: 142)
-                }
-                .buttonStyle(.borderedProminent).tint(mint).controlSize(.large)
-                Button { session.demo() } label: { Label("试一试", systemImage: "play.fill") }
-                    .buttonStyle(.bordered).controlSize(.large)
-                Button { session.clear() } label: { Image(systemName: "trash") }
-                    .buttonStyle(.bordered).controlSize(.large).help("清空字幕")
-                Spacer()
-                Button {
-                    session.setCaptionVisible(!session.captionVisible)
-                } label: {
-                    Label(session.captionVisible ? "隐藏字幕" : "显示字幕", systemImage: session.captionVisible ? "eye.slash" : "eye")
-                }
-                .buttonStyle(.bordered).controlSize(.large)
-                Label(session.isListening ? "麦克风工作中" : session.overlayStatus, systemImage: session.isListening ? "waveform" : "dot.radiowaves.left.and.right")
-                    .font(.system(size: 12)).foregroundStyle(session.isListening ? mint : .secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 15) {
-                HStack {
-                    Label("字幕预览", systemImage: "captions.bubble")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(ink)
-                    Spacer()
-                    Text(session.isListening ? "实时" : "预览")
-                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(.white.opacity(0.75), in: Capsule())
-                }
-                Spacer(minLength: 12)
-                Text(session.visibleText.isEmpty ? "字幕将在这里逐字显示" : session.visibleText)
-                    .font(.custom(session.settings.fontFamily, size: session.settings.fontSize * 0.56).weight(.semibold))
-                    .foregroundStyle(Color(hex: session.settings.textColor))
-                    .shadow(color: .black.opacity(0.68), radius: session.settings.outlineWidth, y: 1)
-                    .frame(maxWidth: .infinity, minHeight: 150, alignment: .center)
-                    .multilineTextAlignment(.center)
-                if !session.pinyinText.isEmpty {
-                    Text(session.pinyinText)
-                        .font(.system(size: max(10, session.settings.fontSize * session.settings.pinyinSize / 400), weight: .medium))
-                        .foregroundStyle(.white.opacity(0.76))
-                        .frame(maxWidth: .infinity)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 10)
-                HStack {
-                    Text("中文 · 麦克风").font(.system(size: 11)).foregroundStyle(.white.opacity(0.78))
-                    Spacer()
-                    Text("\(session.visibleText.count) 字").font(.system(size: 11).monospacedDigit()).foregroundStyle(.white.opacity(0.78))
-                }
-            }
-            .padding(22)
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18).fill(Color(red: 0.12, green: 0.18, blue: 0.19))
-                    RoundedRectangle(cornerRadius: 18).fill(LinearGradient(colors: [mint.opacity(0.35), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.22), lineWidth: 1))
-            .shadow(color: ink.opacity(0.10), radius: 16, y: 8)
-
-            HStack(spacing: 8) {
-                TextField("输入测试字幕", text: $manualText)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { session.setCaption(manualText) }
-                Button("发送") { session.setCaption(manualText) }.buttonStyle(.borderedProminent).tint(mint)
-                Button("清空") { manualText = ""; session.clear() }.buttonStyle(.bordered)
-            }
-
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Label("OBS 浏览器来源", systemImage: "dot.radiowaves.left.and.right").font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Text(session.overlayStatus).font(.system(size: 11)).foregroundStyle(mint)
-                }
-                HStack(spacing: 8) {
-                    TextField("本地字幕输出 URL", text: .constant(session.overlayURL)).textFieldStyle(.roundedBorder).disabled(true)
-                    Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(session.overlayURL, forType: .string) } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(.bordered).disabled(session.overlayURL.isEmpty).help("复制 OBS URL")
-                    if session.canRetryOverlay {
-                        Button { session.retryOverlay() } label: { Image(systemName: "arrow.clockwise") }
-                            .buttonStyle(.bordered).help("重试 OBS 输出").accessibilityLabel("重试 OBS 输出")
-                    }
-                }
-                Text("在 OBS 中添加“浏览器”来源并粘贴此地址。服务随 TypeSub 启动，仅接受本机连接。")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            .padding(16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-
-            HStack(alignment: .top, spacing: 22) {
-                VStack(alignment: .leading, spacing: 13) {
-                    sectionTitle("识别设置", subtitle: "优先使用设备端识别")
-                    Toggle("拼音标注", isOn: $session.settings.pinyin).tint(mint)
-                    Toggle("显示声调", isOn: $session.settings.tone).tint(mint).disabled(!session.settings.pinyin)
-                    HStack {
-                        Text("逐字间隔").font(.system(size: 12))
-                        Slider(value: $session.settings.minInterval, in: 20...200, step: 5)
-                        Text("\(Int(session.settings.minInterval)) ms").font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary).frame(width: 60, alignment: .trailing)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 13) {
-                    sectionTitle("输出状态", subtitle: "当前会话")
-                    statusRow("识别引擎", value: session.isListening ? "sherpa-onnx 本地模型" : "未启动", icon: "waveform")
-                    statusRow("识别语言", value: "简体中文 / English 自动识别", icon: "character.bubble")
-                    statusRow("字幕动画", value: "逐字显示", icon: "text.cursor")
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    private var firstRunCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("开始使用本地字幕", systemImage: "waveform")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(ink)
-            Text("先下载一次普通话 / English 语音模型（约 134 MB），之后即可离线识别。TypeSub 不使用 Apple Speech 或 Siri；只需允许麦克风访问。")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 12) {
-                Button {
-                    Task { await session.installSpeechModel() }
-                } label: {
-                    Label(session.isInstallingModel ? "正在安装…" : "下载并安装模型", systemImage: "arrow.down.circle.fill")
-                        .frame(minWidth: 176, minHeight: 38)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(mint)
-                .disabled(session.isInstallingModel)
-                Text(session.modelInstallStatus)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
-            if session.isInstallingModel { ProgressView().controlSize(.small) }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.black.opacity(0.06), lineWidth: 1))
-    }
-
-    private var settingsPage: some View {
-        Group {
-            switch selectedTab {
-            case "外观": appearanceSettings
-            case "输入": inputSettings
-            case "AI 优化": aiSettings
-            case "预设": presets
-            case "诊断": diagnostics
-            default: appearanceSettings
-            }
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.65), lineWidth: 1))
-    }
-
-    private var appearanceSettings: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            sectionTitle("字幕样式", subtitle: "参数实时同步到预览和 OBS")
-            Picker("排版方向", selection: $session.settings.orientation) { Text("横排").tag("horizontal"); Text("竖排").tag("vertical") }.pickerStyle(.segmented).frame(maxWidth: 300)
-            Picker("字幕位置", selection: $session.settings.direction) { Text("靠左").tag("left"); Text("居中").tag("center"); Text("靠右").tag("right") }.pickerStyle(.segmented).frame(maxWidth: 360)
-            if session.settings.orientation == "vertical" {
-                Picker("竖排锚点", selection: $session.settings.verticalAnchor) { Text("顶部").tag("top"); Text("居中").tag("center"); Text("底部").tag("bottom") }.pickerStyle(.segmented).frame(maxWidth: 360)
-            }
-            Picker("对齐方式", selection: $session.settings.centerMode) { Text("整体").tag("block"); Text("逐行").tag("line") }.pickerStyle(.segmented).frame(maxWidth: 240)
-            HStack { Text("字号").frame(width: 90, alignment: .leading); Slider(value: $session.settings.fontSize, in: 24...128, step: 2); Text("\(Int(session.settings.fontSize)) pt").monospacedDigit().frame(width: 60, alignment: .trailing) }
-            HStack { Text("拼音大小").frame(width: 90, alignment: .leading); Slider(value: $session.settings.pinyinSize, in: 35...75, step: 1); Text("\(Int(session.settings.pinyinSize))%").monospacedDigit().frame(width: 60, alignment: .trailing) }
-            HStack { Text("字体").frame(width: 90, alignment: .leading); TextField("PingFang SC", text: $session.settings.fontFamily).textFieldStyle(.roundedBorder).frame(maxWidth: 280) }
-            HStack(spacing: 24) {
-                ColorPicker("文字颜色", selection: colorBinding(\.textColor))
-                ColorPicker("描边颜色", selection: colorBinding(\.outlineColor))
-                ColorPicker("自定义背景", selection: colorBinding(\.backgroundColor))
-            }
-            Picker("背景", selection: $session.settings.backgroundMode) { Text("透明").tag("transparent"); Text("绿幕").tag("green"); Text("黑色").tag("black"); Text("自定义").tag("custom") }.pickerStyle(.segmented).frame(maxWidth: 440)
-            HStack { Text("描边宽度").frame(width: 90, alignment: .leading); Slider(value: $session.settings.outlineWidth, in: 0...12, step: 0.5); Text("\(session.settings.outlineWidth, specifier: "%.1f") px").monospacedDigit().frame(width: 60, alignment: .trailing) }
-            Toggle("显示闪烁光标", isOn: $session.settings.cursorBlink).tint(mint)
-            Toggle("显示拼音", isOn: $session.settings.pinyin).tint(mint)
-            Toggle("标注声调", isOn: $session.settings.tone).tint(mint).disabled(!session.settings.pinyin)
-            Button("恢复默认") { session.resetSettings() }.buttonStyle(.bordered)
-        }
-    }
-
-    private var inputSettings: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            sectionTitle("本地离线语音输入", subtitle: "sherpa-onnx 流式识别 · 普通话 / English")
-            HStack {
-                Picker("麦克风", selection: $session.settings.microphoneId) {
-                    Text("系统默认输入").tag("")
-                    ForEach(session.microphones) { mic in Text(mic.name).tag(mic.id) }
-                }.frame(maxWidth: 440)
-                Button { session.listMicrophones() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.bordered).help("刷新麦克风列表")
-            }
-            HStack(spacing: 12) {
-                Label(session.modelInstallStatus, systemImage: session.modelInstalled ? "checkmark.circle.fill" : "arrow.down.circle")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(session.modelInstalled ? mint : .secondary)
-                if !session.modelInstalled {
-                    Button(session.isInstallingModel ? "正在安装…" : "下载模型（约 134 MB）") {
-                        Task { await session.installSpeechModel() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(mint)
-                    .disabled(session.isInstallingModel)
-                }
-            }
-            if session.isInstallingModel { ProgressView("正在下载并校验本地模型…").frame(maxWidth: 360, alignment: .leading) }
-            Text("模型安装后可离线识别，不需要 Apple Speech / Siri 或语音识别权限。首次开始时 macOS 只会请求麦克风权限。切换麦克风请先停止识别。")
-                .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button(session.isListening ? "停止识别" : "开始识别") {
-                if session.isListening { session.stop() }
-                else if session.modelInstalled { session.start() }
-            }
-                .buttonStyle(.borderedProminent).tint(mint)
-                .disabled(!session.modelInstalled && !session.isListening)
-        }
-    }
-
-    private var aiSettings: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            sectionTitle("AI 字幕优化", subtitle: "可选的 Chat Completions 兼容服务；超时或失败时保留原文")
-            SecureField(session.hasAIKey ? "已保存 API Key，留空保持不变" : "API Key", text: $aiKeyDraft).textFieldStyle(.roundedBorder).frame(maxWidth: 520)
-            TextField("API Base URL", text: $session.aiBaseURL).textFieldStyle(.roundedBorder).frame(maxWidth: 520)
-            TextField("模型名称", text: $session.aiModel).textFieldStyle(.roundedBorder).frame(maxWidth: 320)
-            HStack {
-                Button("保存 AI 设置") { session.saveAI(apiKey: aiKeyDraft.isEmpty ? nil : aiKeyDraft); aiKeyDraft = "" }.buttonStyle(.borderedProminent).tint(mint)
-                Button("清除 API Key") { session.saveAI(apiKey: "") }.buttonStyle(.bordered)
-                Text(session.aiStatus).font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-            Text("API Key 保存在 macOS 钥匙串中。仅每段最终识别文本会发送到你配置的服务，字幕原文始终先显示。")
-                .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var presets: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            sectionTitle("场景预设", subtitle: "选择后立即应用并保存")
-            presetButton("gaming", title: "游戏娱乐", detail: "横排居中 · 绿幕 · 拼音")
-            presetButton("voice", title: "语音房", detail: "横排靠左 · 绿幕 · 关闭拼音")
-            presetButton("teaching", title: "教学竖排", detail: "竖排靠右 · 黑底 · 拼音")
-        }
-    }
-
-    private var diagnostics: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionTitle("诊断与日志", subtitle: "诊断导出不包含音频、字幕或 API Key")
-            statusRow("主程序", value: "运行正常 · macOS", icon: "checkmark.circle")
-            statusRow("字幕输出", value: session.overlayURL.isEmpty ? "\(session.overlayStatus)" : "127.0.0.1 · 在线", icon: "dot.radiowaves.left.and.right")
-            statusRow("语音识别", value: session.isListening ? session.status : "待机", icon: "waveform")
-            pathRow("配置目录", path: session.dataDirectory)
-            pathRow("日志文件", path: session.logFile)
-            Button("导出诊断信息") { exportDiagnostics() }.buttonStyle(.borderedProminent).tint(mint)
-        }
-    }
-
-    private func presetButton(_ name: String, title: String, detail: String) -> some View {
-        Button { session.applyPreset(name) } label: {
-            HStack(spacing: 14) {
-                Image(systemName: session.settings.preset == name ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(session.settings.preset == name ? mint : .secondary)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink)
-                    Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-            .padding(13)
-            .background(.white.opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
-        }.buttonStyle(.plain)
-    }
-
-    private func colorBinding(_ keyPath: WritableKeyPath<CaptionSettings, String>) -> Binding<Color> {
-        Binding(get: { Color(hex: session.settings[keyPath: keyPath]) }, set: { color in
-            session.update { $0[keyPath: keyPath] = color.hexString }
-        })
-    }
-
-    private func pathRow(_ title: String, path: String) -> some View {
-        HStack {
-            Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
-            Text(path).font(.system(size: 11, design: .monospaced)).lineLimit(1).textSelection(.enabled)
-            Spacer()
-            Button { NSWorkspace.shared.open(URL(fileURLWithPath: path).deletingLastPathComponent()) } label: { Image(systemName: "folder") }
-                .buttonStyle(.bordered).help("在 Finder 中显示")
-        }
-    }
-
-    private func exportDiagnostics() {
-        let report: [String: Any] = [
-            "generatedAt": ISO8601DateFormatter().string(from: Date()), "app": "TypeSub macOS", "version": "1.0",
-            "recognition": session.status, "overlay": session.overlayStatus,
-            "settings": ["orientation": session.settings.orientation, "direction": session.settings.direction,
-                         "language": session.settings.language, "preset": session.settings.preset],
-            "privacy": "此诊断信息不包含音频、字幕内容或 API Key。"
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) else { return }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "typesub-diagnostics-\(ISO8601DateFormatter().string(from: Date()).prefix(10)).json"
-        panel.allowedContentTypes = [.json]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        try? data.write(to: url, options: .atomic)
-    }
-
-    private func sectionTitle(_ title: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
-            Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-    }
-
-    private func statusRow(_ title: String, value: String, icon: String) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(mint).frame(width: 18)
-            Text(title).font(.system(size: 12)).foregroundStyle(.secondary)
-            Spacer(minLength: 6)
-            Text(value).font(.system(size: 12, weight: .medium)).foregroundStyle(ink)
-        }
-    }
-}
-
-#Preview {
-    ContentView(session: CaptionSession())
 }

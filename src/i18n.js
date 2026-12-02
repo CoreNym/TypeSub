@@ -1,4 +1,68 @@
 const ENGLISH = {
+  '已安装，可离线识别': 'Installed for offline recognition',
+  '正在安装…': 'Installing…',
+  '已停止': 'Stopped',
+  '无法启动麦克风。': 'Could not start the microphone.',
+  'OBS 输出已就绪': 'OBS output is ready',
+  '正在启动输出服务': 'Starting caption output',
+  '输出服务已停止': 'Caption output stopped',
+  'Base URL 无效（远程地址必须使用 HTTPS）': 'Invalid base URL. Remote addresses must use HTTPS.',
+
+  '实时字幕工作台': 'Live caption studio',
+  '工作台': 'Studio',
+  '外观': 'Appearance',
+  '预设': 'Presets',
+  '诊断': 'Diagnostics',
+  '管理实时识别与字幕输出': 'Manage live recognition and caption output',
+  '调整 TypeSub 的字幕偏好': 'Adjust TypeSub caption preferences',
+  '本地优先': 'Local first',
+  '开始使用本地字幕': 'Get started with local captions',
+  '先下载一次普通话 / English 语音模型（约 134 MB），之后即可离线识别。': 'Download the Mandarin / English speech model (about 134 MB) once to recognize speech offline.',
+  '下载并安装模型': 'Download and install model',
+  '字幕预览': 'Caption preview',
+  '字幕将在这里逐字显示': 'Captions will appear here as you speak',
+  '中文 · 麦克风': 'Chinese · Microphone',
+  '安装模型': 'Install model',
+  '停止识别': 'Stop recognition',
+  '麦克风工作中': 'Microphone active',
+  '清空字幕': 'Clear captions',
+  '隐藏字幕': 'Hide captions',
+  '显示字幕': 'Show captions',
+  '输入测试字幕': 'Enter test caption',
+  '发送': 'Send',
+  '清空': 'Clear',
+  '在 OBS 中添加“浏览器”来源并粘贴此地址。': 'Add a Browser Source in OBS and paste this address.',
+  '识别设置': 'Recognition settings',
+  '优先使用设备端识别': 'Uses on-device recognition',
+  '拼音标注': 'Show pinyin',
+  '显示声调': 'Show tones',
+  '逐字间隔': 'Character interval',
+  '输出状态': 'Output status',
+  '当前会话': 'Current session',
+  '识别引擎': 'Recognition engine',
+  '未启动': 'Idle',
+  '识别语言': 'Recognition language',
+  '字幕动画': 'Caption animation',
+  '逐字显示': 'Character by character',
+  '字幕外观': 'Caption appearance',
+  '调整 OBS 字幕的样式与排版': 'Adjust the style and layout of OBS captions',
+  '对齐': 'Alignment',
+  '拼音字号比例': 'Pinyin size',
+  '描边宽度': 'Outline width',
+  '本地离线语音输入': 'Local offline speech input',
+  '模型安装后可离线识别。切换麦克风请先停止识别。': 'The model works offline after installation. Stop recognition to switch microphones.',
+  '支持兼容 Chat Completions 的 API。': 'Supports Chat Completions-compatible APIs.',
+  '启用后只将每段已辨识文字发送到你设置的服务。': 'Only completed utterances go to your configured service.',
+  '场景预设': 'Scene presets',
+  '选择后立即应用并保存': 'Select a preset to apply and save it',
+  '横排居中 · 绿幕 · 拼音': 'Centered · Chroma green · Pinyin',
+  '横排靠左 · 绿幕 · 关闭拼音': 'Left aligned · Chroma green · Pinyin off',
+  '竖排靠右 · 黑底 · 拼音': 'Vertical right · Black · Pinyin',
+  '诊断导出不包含音频、字幕或 API Key': 'Exported diagnostics contain no audio, captions, or API key',
+  '字幕输出': 'Caption output',
+  '语音识别': 'Speech recognition',
+  '127.0.0.1 · 在线': '127.0.0.1 · Online',
+  'sherpa-onnx 本地模型': 'sherpa-onnx local model',
   '直播字幕工作台': 'Live caption studio',
   '字幕工作台': 'Caption studio',
   '组件管理': 'Components',
@@ -203,6 +267,8 @@ const translated = new Set(Object.values(ENGLISH));
 
 function englishText(text) {
   if (Object.hasOwn(ENGLISH, text)) return ENGLISH[text];
+  const count = /^(\d+) 字$/.exec(text);
+  if (count) return `${count[1]} characters`;
   const microphone = /^麦克风 (\d+)$/.exec(text);
   if (microphone) return `Microphone ${microphone[1]}`;
   const download = /^下载中 (\d+)%$/.exec(text);
@@ -221,7 +287,7 @@ function t(text) {
 }
 
 function translateNode(node) {
-  if (node.parentElement?.closest('#caption-stage')) return;
+  if (node.parentElement?.closest('#caption-lines, #caption-pinyin')) return;
   const current = node.nodeValue;
   let source = sourceText.get(node);
   if (source === undefined || (current !== source && current !== englishText(source))) {
@@ -234,7 +300,7 @@ function translateNode(node) {
 }
 
 function translateElement(element) {
-  if (element.closest('#caption-stage')) return;
+  if (element.closest('#caption-lines, #caption-pinyin')) return;
   for (const attr of ['placeholder', 'title', 'aria-label']) {
     if (!element.hasAttribute(attr)) continue;
     const current = element.getAttribute(attr);

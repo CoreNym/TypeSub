@@ -6,9 +6,10 @@ struct MyApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(session: session)
+            StudioView(session: session)
                 .frame(minWidth: 940, minHeight: 680)
         }
+        .defaultSize(width: 1120, height: 780)
         .windowResizability(.contentMinSize)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified)

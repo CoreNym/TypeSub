@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, clipboard } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('typeSub', {
   getRuntime: () => ipcRenderer.invoke('runtime-info'),
@@ -12,7 +12,7 @@ contextBridge.exposeInMainWorld('typeSub', {
   saveAiConfig: (settings) => ipcRenderer.invoke('set-ai-config', settings),
   submitCaption: (text, options) => ipcRenderer.invoke('submit-caption', { text, ...options }),
   setCaptionVisible: (visible) => ipcRenderer.invoke('set-caption-visible', visible),
-  copyText: (value) => clipboard.writeText(String(value)),
+  copyText: (value) => ipcRenderer.invoke('copy-text', String(value)),
   openPath: (target) => ipcRenderer.invoke('open-path', target),
   requestAdmin: () => ipcRenderer.invoke('request-admin'),
   onSpeech: (callback) => ipcRenderer.on('speech-event', (_event, data) => callback(data)),
