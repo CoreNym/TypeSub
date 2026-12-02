@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, net, safeStorage, shell, Tray, Menu, nativeImage, screen, utilityProcess } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, shell, Tray, Menu, nativeImage, screen, utilityProcess } = require('electron');
 
 if (process.platform === 'win32') {
   app.whenReady().then(() => {
@@ -11,6 +11,7 @@ if (process.platform === 'win32') {
 }
 
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
@@ -22,6 +23,8 @@ const { createSpeechModel } = require('./speech-model.cjs');
 const dataDir = path.join(app.getPath('appData'), 'TypeSub');
 const configPath = path.join(dataDir, 'config.json');
 const logPath = path.join(dataDir, 'typesub.log');
+const studioPath = path.join(__dirname, '..', 'src', 'index.html');
+const studioUrl = pathToFileURL(studioPath).href;
 let mainWindow;
 let tray;
 let engineProcess;
@@ -255,7 +258,7 @@ async function createWindow() {
       details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio');
   });
   webContents.on('render-process-gone', () => stopRecognition());
-  await mainWindow.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
+  await mainWindow.loadFile(studioPath);
   mainWindow.on('close', (event) => {
     if (process.platform !== 'linux' && tray && !app.isQuitting) {
       event.preventDefault();
@@ -479,5 +482,11 @@ ipcMain.handle('set-language', (_event, language) => saveLanguage(language));
 ipcMain.handle('set-ai-config', (_event, next) => saveAiConfig(next));
 ipcMain.handle('submit-caption', (_event, value) => submitCaption(value));
 ipcMain.handle('set-caption-visible', (_event, visible) => setCaptionVisible(visible));
+ipcMain.handle('copy-text', ({ sender, senderFrame }, text) => {
+  if (sender !== mainWindow?.webContents || senderFrame !== sender.mainFrame || senderFrame?.url !== studioUrl) {
+    throw new Error('Clipboard access is only available in the TypeSub studio.');
+  }
+  return clipboard.writeText(text);
+});
 ipcMain.handle('open-path', (_event, target) => openPath(target));
 ipcMain.handle('request-admin', () => ({ ok: false, message: '管理员提权只支持 Windows' }));
