@@ -1,0 +1,24 @@
+name: Desktop UI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  studio:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:app
+      - if: runner.os != 'Linux'
+        run: npm run test:ui
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:ui -- --no-sandbox

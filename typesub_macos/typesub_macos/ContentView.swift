@@ -66,6 +66,9 @@ final class CaptionSession {
     var isInstallingModel = false
     var modelInstallStatus = "尚未安装"
 
+    private(set) var transcript: [SubtitleCue] = []
+    private var recognitionID = UUID()
+    private var correctionTask: Task<Void, Never>?
     private let audioEngine = AVAudioEngine()
     private let speechEngine = LocalSpeechEngine()
     private var audioConverter: AVAudioConverter?
@@ -84,14 +87,6 @@ final class CaptionSession {
         aiStatus = hasAIKey && !aiModel.isEmpty ? "AI 优化已启用" : "未设置，使用原文"
         modelInstalled = Self.hasSpeechModel
         modelInstallStatus = modelInstalled ? "已安装，可离线识别" : "首次使用需下载 134 MB 模型"
-        speechEngine.onText = { [weak self] text, isFinal in
-            guard let session = self else { return }
-            Task { @MainActor [session, text, isFinal] in
-                guard session.isListening else { return }
-                session.setCaption(text)
-                if isFinal { Task { await session.optimizeCaption(text) } }
-            }
-        }
         listMicrophones()
         overlay.start()
         publish()
@@ -233,8 +228,19 @@ final class CaptionSession {
                 return
             }
             audioConverter = converter
-            speechEngine.start(modelDirectory: Self.speechModelDirectory)
             let speechEngine = self.speechEngine
+            let id = UUID()
+            speechEngine.start(modelDirectory: Self.speechModelDirectory) { [weak self] text, cue in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isListening, self.recognitionID == id else { return }
+                    self.setCaption(text)
+                    if let cue {
+                        let index = self.transcript.count
+                        self.transcript.append(cue)
+                        self.correctionTask = Task { await self.optimizeCaption(text, cueIndex: index) }
+                    }
+                }
+            }
             let levelInterval = max(1, AVAudioFramePosition(format.sampleRate / 8))
             input.installTap(onBus: 0, bufferSize: 1_024, format: format) { @Sendable [weak self] buffer, timestamp in
                 Self.convertAudio(buffer, using: converter, speechEngine: speechEngine)
@@ -253,6 +259,8 @@ final class CaptionSession {
             hasAudioTap = true
             audioEngine.prepare()
             try audioEngine.start()
+            recognitionID = id
+            transcript = []
             isListening = true
             status = "本地识别中 · 普通话 / English"
         } catch {
@@ -314,6 +322,7 @@ final class CaptionSession {
     }
 
     func stop() {
+        correctionTask?.cancel()
         isListening = false
         stopAudio()
         status = "已停止"
@@ -420,7 +429,7 @@ final class CaptionSession {
         return ["ok": true, "hasKey": hasAIKey, "model": aiModel]
     }
 
-    private func optimizeCaption(_ text: String) async {
+    private func optimizeCaption(_ text: String, cueIndex: Int) async {
         guard hasAIKey, !aiModel.isEmpty, let key = keychainKey(), !text.isEmpty else { return }
         let base = aiBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: base.hasSuffix("/chat/completions") ? base : base + "/chat/completions") else { return }
@@ -444,6 +453,8 @@ final class CaptionSession {
                   let content = message["content"] as? String else { return }
             let corrected = content.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !corrected.isEmpty, corrected.count <= text.count * 2, sourceText == text else { return }
+            guard !Task.isCancelled else { return }
+            transcript[cueIndex].text = corrected
             setCaption(corrected)
         } catch { }
     }
@@ -493,6 +504,7 @@ final class CaptionSession {
     }
 
     func setCaption(_ text: String) {
+        correctionTask?.cancel()
         guard text != sourceText else { return }
         sourceText = text
         revealTask?.cancel()

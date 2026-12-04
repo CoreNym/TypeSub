@@ -209,18 +209,25 @@ private struct StudioWebView: NSViewRepresentable {
                 }
             case "export":
                 guard let value, JSONSerialization.isValidJSONObject(value) else { throw StudioError.invalidRequest }
-                return try await exportDiagnostics(value)
+                let data = try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+                return try await saveExport(data, name: "typesub-diagnostics", fileType: .json)
+            case "transcript":
+                return try JSONSerialization.jsonObject(with: JSONEncoder().encode(session.transcript))
+            case "exportSrt":
+                guard let content = value as? String, let type = UTType(filenameExtension: "srt") else {
+                    throw StudioError.invalidRequest
+                }
+                return try await saveExport(Data(content.utf8), name: "TypeSub", fileType: type)
             default:
                 throw StudioError.invalidRequest
             }
             return ["ok": true]
         }
 
-        private func exportDiagnostics(_ value: Any) async throws -> Bool {
-            let data = try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+        private func saveExport(_ data: Data, name: String, fileType: UTType) async throws -> Bool {
             let panel = NSSavePanel()
-            panel.allowedContentTypes = [.json]
-            panel.nameFieldStringValue = "typesub-diagnostics-\(Date.now.formatted(.iso8601.year().month().day())).json"
+            panel.allowedContentTypes = [fileType]
+            panel.nameFieldStringValue = "\(name)-\(Date.now.formatted(.iso8601.year().month().day())).\(fileType.preferredFilenameExtension ?? "")"
             let response = await panel.begin()
             guard response == .OK, let destination = panel.url else { return false }
             try data.write(to: destination, options: .atomic)

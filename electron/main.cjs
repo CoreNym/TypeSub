@@ -1,15 +1,5 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, shell, Tray, Menu, nativeImage, screen, utilityProcess } = require('electron');
 
-if (process.platform === 'win32') {
-  app.whenReady().then(() => {
-    dialog.showErrorBox('TypeSub', app.isPackaged
-      ? 'Install the WinUI version of TypeSub for Windows.'
-      : 'Run npm start to build and launch TypeSub for Windows.');
-    app.exit(1);
-  });
-  return;
-}
-
 const path = require('path');
 const { pathToFileURL } = require('node:url');
 const fs = require('fs');
@@ -23,6 +13,7 @@ const { createSpeechModel } = require('./speech-model.cjs');
 const dataDir = path.join(app.getPath('appData'), 'TypeSub');
 const configPath = path.join(dataDir, 'config.json');
 const logPath = path.join(dataDir, 'typesub.log');
+const appIcon = path.join(__dirname, '..', 'LOGO.png');
 const studioPath = path.join(__dirname, '..', 'src', 'index.html');
 const studioUrl = pathToFileURL(studioPath).href;
 let mainWindow;
@@ -106,13 +97,17 @@ async function startRecognition(sampleRate) {
   if (recognition) return { ok: false, message: '语音识别已在运行。' };
   let nativeDir;
   try {
-    nativeDir = path.dirname(require.resolve(`sherpa-onnx-${process.platform}-${process.arch}/package.json`))
+    const platform = process.platform === 'win32' ? 'win' : process.platform;
+    nativeDir = path.dirname(require.resolve(`sherpa-onnx-${platform}-${process.arch}/package.json`))
       .replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
   } catch {
     return { ok: false, message: '当前安装包不包含此系统架构的语音引擎。' };
   }
   const env = { ...process.env };
-  const libraryPath = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
+  // Windows environment keys are case-insensitive and often arrive as "Path".
+  const libraryPath = process.platform === 'win32'
+    ? Object.keys(env).find(key => key.toUpperCase() === 'PATH') || 'PATH'
+    : process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
   env[libraryPath] = [nativeDir, env[libraryPath]].filter(Boolean).join(path.delimiter);
   const child = utilityProcess.fork(path.join(__dirname, 'speech-worker.cjs'), [modelDirectory], {
     env, serviceName: 'TypeSub Speech Recognition', stdio: 'pipe'
@@ -131,9 +126,8 @@ async function startRecognition(sampleRate) {
     } else if (event.type === 'drain') {
       session.pending--;
     } else if (event.type === 'partial' || event.type === 'final') {
-      const final = event.type === 'final';
-      captions.submit(event.text, { revise: session.hasPartial, optimize: final });
-      session.hasPartial = !final;
+      captions.submitSpeech(event, session.hasPartial);
+      session.hasPartial = event.type !== 'final';
     } else if (event.type === 'rejected' && session.hasPartial) {
       captions.clear();
       session.hasPartial = false;
@@ -155,7 +149,7 @@ async function startRecognition(sampleRate) {
 }
 
 function engineBinaryPath() {
-  const binary = 'typesub-engine';
+  const binary = process.platform === 'win32' ? 'typesub-engine.exe' : 'typesub-engine';
   const candidates = [
     path.join(process.resourcesPath || '', binary),
     path.join(__dirname, '..', 'rust', 'target', 'release', binary),
@@ -240,6 +234,7 @@ async function createWindow() {
     titleBarStyle: 'hidden',
     titleBarOverlay: process.platform === 'darwin' ? false : { color: '#f5f5f5', height: 32 },
     title: 'TypeSub',
+    icon: appIcon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -279,9 +274,7 @@ function openStudio() {
 }
 
 function createTray() {
-  const icon = nativeImage.createFromDataURL(
-    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
-  );
+  const icon = nativeImage.createFromPath(appIcon).resize({ width: 20, height: 20 });
   tray = new Tray(icon);
   updateTrayMenu();
   tray.on('double-click', openStudio);
@@ -312,9 +305,14 @@ async function retryOverlay() {
 }
 
 async function start() {
+  if (process.platform === 'win32') app.setAppUserModelId('com.topovire.typesub');
   ensureDirs();
   const config = readConfig();
   if (!/^[a-f\d]{48}$/.test(config.overlayToken || '')) config.overlayToken = crypto.randomBytes(24).toString('hex');
+  // The native Windows client stored microphone indices, while Chromium uses opaque IDs.
+  if (process.platform === 'win32' && /^-?\d+$/.test(config.settings?.microphoneId ?? '')) {
+    config.settings.microphoneId = '';
+  }
   try { migrateAiKey(config); } catch { log('Unable to migrate AI API key to OS storage', 'WARN'); }
   writeConfig(config);
   overlay = createOverlayServer({ token: config.overlayToken, port: config.overlayPort });
@@ -325,7 +323,7 @@ async function start() {
   try { createTray(); } catch (error) { log(`System tray unavailable: ${error.message}`, 'WARN'); }
 }
 
-if (process.platform === 'linux' && !app.requestSingleInstanceLock()) {
+if (!app.requestSingleInstanceLock()) {
   app.exit(0);
 } else {
   app.on('second-instance', () => {
@@ -357,8 +355,6 @@ async function runtimeInfo() {
   const config = readConfig();
   const ai = getAiConfig();
   return {
-    elevated: process.getuid?.() === 0,
-    isWindows: false,
     version: app.getVersion(),
     firstRun: !config.onboarded,
     dataDir,
@@ -399,6 +395,10 @@ function sendSpeechAudio(id, samples) {
     stopRecognition({ clear: false });
     speechStatus('error', { message: '本地识别无法跟上当前音频，请关闭占用 CPU 的程序后重新开始。' });
     return;
+  }
+  if (!session.audioStarted) {
+    captions.startTranscript();
+    session.audioStarted = true;
   }
   session.pending++;
   session.child.postMessage({ samples, sampleRate: session.sampleRate });
@@ -482,11 +482,27 @@ ipcMain.handle('set-language', (_event, language) => saveLanguage(language));
 ipcMain.handle('set-ai-config', (_event, next) => saveAiConfig(next));
 ipcMain.handle('submit-caption', (_event, value) => submitCaption(value));
 ipcMain.handle('set-caption-visible', (_event, visible) => setCaptionVisible(visible));
-ipcMain.handle('copy-text', ({ sender, senderFrame }, text) => {
+function requireStudio({ sender, senderFrame }) {
   if (sender !== mainWindow?.webContents || senderFrame !== sender.mainFrame || senderFrame?.url !== studioUrl) {
-    throw new Error('Clipboard access is only available in the TypeSub studio.');
+    throw new Error('This action is only available in the TypeSub studio.');
   }
+}
+ipcMain.handle('get-transcript', event => {
+  requireStudio(event);
+  return captions.getTranscript();
+});
+ipcMain.handle('export-srt', async (event, content) => {
+  requireStudio(event);
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+    defaultPath: `TypeSub-${new Date().toISOString().slice(0, 10)}.srt`,
+    filters: [{ name: 'SubRip', extensions: ['srt'] }]
+  });
+  if (canceled || !filePath) return false;
+  await fs.promises.writeFile(filePath, content, 'utf8');
+  return true;
+});
+ipcMain.handle('copy-text', (event, text) => {
+  requireStudio(event);
   return clipboard.writeText(text);
 });
 ipcMain.handle('open-path', (_event, target) => openPath(target));
-ipcMain.handle('request-admin', () => ({ ok: false, message: '管理员提权只支持 Windows' }));

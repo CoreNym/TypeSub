@@ -8,34 +8,33 @@
   "license": "MIT",
   "private": true,
   "scripts": {
-    "build:engine": "cargo build --manifest-path rust/Cargo.toml --release",
-    "build:ui": "node scripts/build-ui.cjs",
+    "build:engine": "cargo build --locked --manifest-path rust/Cargo.toml --release",
     "test:app": "node --test tests/*.test.cjs",
-    "test:engine": "cargo test --manifest-path rust/Cargo.toml",
-    "start": "npm run build:engine && npm run build:ui && node scripts/start.cjs",
-    "dev": "npm run build:engine && npm run build:ui && node scripts/start.cjs",
-    "pack": "node scripts/package-app.cjs pack",
-    "dist:setup": "npm run build:engine && npm run build:ui && node scripts/build-windows-setup.cjs",
-    "dist:windows": "npm run dist:setup",
+    "test:ui": "electron tests/electron-studio.cjs",
+    "test:engine": "cargo test --locked --manifest-path rust/Cargo.toml",
+    "start": "npm run build:engine && electron .",
+    "dev": "npm run build:engine && electron .",
+    "pack": "npm run build:engine && electron-builder --dir",
+    "dist:setup": "npm run dist:windows",
+    "dist:windows": "npm run build:engine && electron-builder --win nsis --x64",
     "dist:linux": "npm run build:engine && electron-builder --linux AppImage deb --x64",
-    "dist": "node scripts/package-app.cjs dist"
+    "dist": "npm run build:engine && electron-builder"
   },
   "devDependencies": {
     "electron": "^45.6.0",
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "com.typesub.desktop",
+    "appId": "com.topovire.typesub",
     "productName": "TypeSub",
-    "beforePack": "./scripts/package-app.cjs",
     "directories": {
       "output": "release"
     },
     "files": [
       "electron/**/*",
-      "!electron/camera-component.cjs",
       "src/**/*",
-      "package.json"
+      "package.json",
+      "LOGO.png"
     ],
     "asarUnpack": [
       "node_modules/sherpa-onnx-*/**"
@@ -92,10 +91,21 @@
         "tar",
         "bzip2"
       ]
+    },
+    "win": {
+      "target": "nsis",
+      "extraResources": [
+        {
+          "from": "rust/target/release/typesub-engine.exe",
+          "to": "typesub-engine.exe"
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "TypeSub-Setup-${version}-${arch}.${ext}"
     }
   },
   "dependencies": {
-    "@primno/dpapi": "^2.0.1",
     "sherpa-onnx-node": "2.0.2"
   }
 }

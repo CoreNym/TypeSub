@@ -1,0 +1,73 @@
+// Run with Electron so the test uses the production window, preload and renderer.
+const { app } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'typesub-studio-test-'));
+app.setPath('appData', profile);
+app.setPath('userData', profile);
+app.setPath('sessionData', profile);
+
+async function checkLayout() {
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  const selector = document.querySelector('[data-language-select]');
+  const failures = [];
+  for (const language of ['zh-CN', 'en']) {
+    selector.value = language;
+    selector.dispatchEvent(new Event('change'));
+    for (const tab of document.querySelectorAll('.nav-item')) {
+      tab.click();
+      await frame();
+      const page = document.querySelector('.view.active');
+      const content = document.querySelector('.main-content');
+      if (page.id !== 'view-' + tab.dataset.view || !page.getBoundingClientRect().height ||
+          content.scrollWidth > content.clientWidth + 1 ||
+          document.documentElement.scrollWidth > innerWidth + 1) {
+        failures.push([language, tab.dataset.view, innerWidth, content.scrollWidth, content.clientWidth]);
+      }
+    }
+  }
+  document.querySelector('[data-view="studio"]').click();
+  return failures;
+}
+
+async function verify(win) {
+  const js = expression => win.webContents.executeJavaScript(expression);
+  for (let attempt = 0; !await js('!!document.querySelector("#obs-url")?.value'); attempt++) {
+    assert.ok(attempt < 100, 'The studio must finish initialization and connect to the OBS service');
+    await delay(100);
+  }
+  win.setMinimumSize(320, 320);
+  for (const [width, height] of [[1120, 780], [940, 680], [720, 540], [480, 640]]) {
+    win.setContentSize(width, height);
+    await delay(100);
+    assert.deepEqual(await js('(' + checkLayout.toString() + ')()'), []);
+  }
+  await js('document.querySelector("#export-srt").click()');
+  for (let attempt = 0; !await js('document.querySelector("#toast-stack").textContent.includes("No completed captions")'); attempt++) {
+    assert.ok(attempt < 50, 'Export should report an empty session');
+    await delay(100);
+  }
+  console.log(process.platform + ': six studio pages, two languages, four window sizes and SRT export passed');
+}
+
+const timeout = setTimeout(() => { console.error('Studio smoke test timed out'); app.exit(1); }, 45000);
+app.once('browser-window-created', (_event, win) => {
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      await verify(win);
+      clearTimeout(timeout);
+      app.quit();
+    } catch (error) {
+      console.error(error);
+      app.exit(1);
+    }
+  });
+});
+app.on('quit', () => {
+  try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* Chromium may still hold the test profile on Windows. */ }
+});
+require('../electron/main.cjs');

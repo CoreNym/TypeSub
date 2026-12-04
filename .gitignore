@@ -16,14 +16,7 @@ target
 node_modules/
 .npm-cache/
 release/
-windows/publish/
-windows/TypeSub.WinUI/windows/publish/
-windows/**/bin/
-windows/**/obj/
 .tools/
-camera-filter/Build/
-UnityCapture-upstream.zip
-UnityCapture-master/
 dist/
 .env
 .env.*

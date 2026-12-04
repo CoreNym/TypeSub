@@ -116,3 +116,29 @@ test('OBS preserves the saved URL during a port conflict and retries the same ad
   assert.deepEqual(retried, [original, original]);
   assert.equal(writes.length, 1);
 });
+
+test('session export keeps one timed cue per final utterance and applies accepted AI edits in place', async () => {
+  const corrections = [];
+  const captions = createCaptionPipeline({
+    command: () => true,
+    aiConfig: () => ({ apiKey: 'test', model: 'test' }),
+    improve: () => new Promise(resolve => corrections.push(resolve)),
+    onAiError: assert.fail
+  });
+  const final = { type: 'final', text: '你好', startMs: 300, endMs: 1500 };
+  captions.submitSpeech({ type: 'partial', text: '你' }, false);
+  captions.submitSpeech(final, true);
+  corrections[0]('你好！');
+  await new Promise(setImmediate);
+  captions.submitSpeech({ ...final, startMs: 2200, endMs: 3100 }, false);
+  captions.clear();
+  corrections[1]('迟到的校对');
+  captions.submit('手动测试');
+  await new Promise(setImmediate);
+  assert.deepEqual(captions.getTranscript(), [
+    { startMs: 300, endMs: 1500, text: '你好！' },
+    { startMs: 2200, endMs: 3100, text: '你好' }
+  ]);
+  captions.startTranscript();
+  assert.deepEqual(captions.getTranscript(), []);
+});

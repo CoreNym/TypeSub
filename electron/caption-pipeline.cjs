@@ -2,6 +2,7 @@ const { improveCaption } = require('./ai-caption.cjs');
 
 function createCaptionPipeline({ command, aiConfig, onAiError, improve = improveCaption }) {
   let correction;
+  let transcript = [];
 
   function cancelCorrection() {
     correction?.abort();
@@ -13,7 +14,7 @@ function createCaptionPipeline({ command, aiConfig, onAiError, improve = improve
     command('clear');
   }
 
-  function submit(text, { revise = false, optimize = false } = {}) {
+  function submit(text, { revise = false, optimize = false, cue } = {}) {
     cancelCorrection();
     const raw = text.trim().slice(0, 4000);
     if (!raw) return command('clear');
@@ -26,7 +27,10 @@ function createCaptionPipeline({ command, aiConfig, onAiError, improve = improve
     correction = controller;
     improve(raw, config, { signal: controller.signal })
       .then((output) => {
-        if (correction === controller && output !== raw) command('partial', output);
+        if (correction === controller && output !== raw) {
+          if (cue) cue.text = output;
+          command('partial', output);
+        }
       })
       .catch((error) => {
         if (correction === controller) onAiError(error);
@@ -37,7 +41,21 @@ function createCaptionPipeline({ command, aiConfig, onAiError, improve = improve
     return accepted;
   }
 
-  return { clear, submit, cancelCorrection };
+  function submitSpeech(event, revise) {
+    const final = event.type === 'final';
+    let cue;
+    if (final) {
+      cue = { startMs: event.startMs, endMs: event.endMs, text: event.text };
+      transcript.push(cue);
+    }
+    return submit(event.text, { revise, optimize: final, cue });
+  }
+
+  return {
+    clear, submit, submitSpeech, cancelCorrection,
+    startTranscript() { transcript = []; },
+    getTranscript() { return transcript; }
+  };
 }
 
 module.exports = { createCaptionPipeline };

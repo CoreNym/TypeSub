@@ -19,14 +19,29 @@ function createRecognizer(directory, report) {
   });
   const stream = recognizer.createStream();
   let previous = '';
+  let samplesRead = 0;
+  let segmentStart = 0;
+  let firstTextMs;
 
   return (samples, sampleRate) => {
+    const chunkStartMs = Math.round(samplesRead * 1000 / sampleRate);
+    samplesRead += samples.length;
+    const endMs = Math.round(samplesRead * 1000 / sampleRate);
     stream.acceptWaveform({ samples, sampleRate });
     while (recognizer.isReady(stream)) recognizer.decode(stream);
-    const text = recognizer.getResult(stream).text.trim();
+    const result = recognizer.getResult(stream);
+    const text = result.text.trim();
+    if (text) firstTextMs ??= chunkStartMs;
     if (recognizer.isEndpoint(stream)) {
-      if (text) report({ type: 'final', text });
-      else if (previous) report({ type: 'rejected' });
+      if (text) {
+        const firstToken = result.timestamps?.[0];
+        const startMs = Number.isFinite(firstToken) && firstToken >= 0
+          ? Math.min(endMs - 1, segmentStart + Math.round(firstToken * 1000))
+          : firstTextMs;
+        report({ type: 'final', text, startMs, endMs });
+      } else if (previous) report({ type: 'rejected' });
+      segmentStart = endMs;
+      firstTextMs = undefined;
       recognizer.reset(stream);
       previous = '';
     } else if (text && text !== previous) {
@@ -43,13 +58,6 @@ if (process.parentPort) {
     process.parentPort.postMessage({ type: 'drain' });
   });
   process.parentPort.postMessage({ type: 'ready' });
-} else if (process.send) {
-  const accept = createRecognizer(process.argv[2], (event) => process.send(event));
-  process.on('message', ({ samples, sampleRate }) => {
-    accept(samples, sampleRate);
-    process.send({ type: 'drain' });
-  });
-  process.send({ type: 'ready' });
 }
 
 module.exports = { createRecognizer };

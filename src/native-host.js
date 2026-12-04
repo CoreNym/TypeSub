@@ -1,8 +1,6 @@
 (() => {
-  const windows = window.chrome?.webview;
   const mac = window.webkit?.messageHandlers?.typeSub;
-  if (window.typeSub || (!windows && !mac)) return;
-  if (windows) document.documentElement.classList.add('native-windows');
+  if (window.typeSub || !mac) return;
 
   let nextId = 0;
   const pending = new Map();
@@ -18,15 +16,14 @@
     }
     listeners.get(message.type)?.(message.data);
   };
-  if (windows) windows.addEventListener('message', (event) => receive(event.data));
-  if (mac) window.receiveTypeSub = receive;
+  window.receiveTypeSub = receive;
 
   const invoke = (method, ...args) => new Promise((resolve, reject) => {
     const id = ++nextId;
     pending.set(id, { resolve, reject });
     try {
       const message = JSON.parse(JSON.stringify({ id, method, args }));
-      (windows || mac).postMessage(message);
+      mac.postMessage(message);
     } catch (error) {
       pending.delete(id);
       reject(error);
@@ -45,12 +42,13 @@
     saveAiConfig: (settings) => invoke('ai', settings),
     submitCaption: (text, options) => invoke('caption', { text, ...options }),
     setCaptionVisible: (visible) => invoke('visible', visible),
+    getTranscript: () => invoke('transcript'),
+    exportSrt: (content) => invoke('exportSrt', content),
     copyText: (value) => invoke('copy', value),
     openPath: (target) => invoke('open', target),
     exportDiagnostics: (report) => invoke('export', report),
     onSpeech: subscribe('speech'),
     onEngineFrame: subscribe('frame'),
-    onHotkey: subscribe('hotkey'),
-    onElevationResult: subscribe('elevation')
+    onHotkey: subscribe('hotkey')
   };
 })();

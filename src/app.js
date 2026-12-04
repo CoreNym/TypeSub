@@ -452,7 +452,40 @@ function applyPreset(name) {
   setSettings({ ...presets[name], preset: name });
 }
 
+function srtTimestamp(ms) {
+  const pad = (value, width = 2) => String(value).padStart(width, '0');
+  const hours = Math.floor(ms / 3600000);
+  const minutes = Math.floor(ms / 60000) % 60;
+  const seconds = Math.floor(ms / 1000) % 60;
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)},${pad(ms % 1000, 3)}`;
+}
+
+function formatSrt(cues) {
+  return cues.map(({ startMs, endMs, text }, index) => {
+    const line = text.replace(/[\r\n]+/g, ' ').trim();
+    return `${index + 1}\r\n${srtTimestamp(startMs)} --> ${srtTimestamp(endMs)}\r\n${line}\r\n\r\n`;
+  }).join('');
+}
+
+async function exportSessionSrt() {
+  const button = $('export-srt');
+  button.disabled = true;
+  try {
+    const cues = await window.typeSub.getTranscript();
+    if (!cues.length) {
+      showToast('本轮还没有已断句的字幕');
+      return;
+    }
+    if (await window.typeSub.exportSrt(formatSrt(cues))) showToast('SRT 字幕已导出');
+  } catch (error) {
+    showToast(error.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function wireEvents() {
+  $('export-srt').addEventListener('click', exportSessionSrt);
   qa('[data-language-select]').forEach((select) => select.addEventListener('change', async (event) => {
     setLanguage(event.target.value);
     await window.typeSub.saveLanguage(event.target.value);
@@ -546,7 +579,7 @@ function wireEvents() {
       generatedAt: new Date().toISOString(),
       app: 'TypeSub',
       version: state.runtime?.version,
-      runtime: state.runtime ? { elevated: state.runtime.elevated, dataDir: state.runtime.dataDir } : {},
+      runtime: state.runtime ? { dataDir: state.runtime.dataDir } : {},
       speechModel: state.speechModel,
       settings: { ...state.settings, microphoneId: undefined },
       privacy: t('此诊断信息不包含音频和字幕内容')
@@ -600,11 +633,6 @@ function wireEvents() {
     if (action === 'toggleCanvas') $('toggle-canvas').click();
     if (action === 'toggleRecognition') toggleRecognition();
     if (action === 'clear') clearCaption();
-  });
-  window.typeSub.onElevationResult((result) => {
-    if (!result.ok) {
-      showToast(result.message || '管理员权限请求未完成', 'error');
-    }
   });
 }
 
