@@ -22,6 +22,8 @@ function modelOptions(url, model, limit) {
   }
   if (url.hostname === 'openrouter.ai') return { max_tokens: limit, reasoning: { enabled: false } };
   if (url.hostname !== 'api.openai.com') return { max_tokens: limit };
+  if (model === 'gpt-6-luna') return { max_completion_tokens: limit, reasoning_effort: 'none' };
+  if (model === 'gpt-6.2-sol') return { max_completion_tokens: limit, reasoning_effort: 'low' };
   if (/^gpt-5\.\d+(?:-|$)/i.test(model) && !/-(?:pro|codex)(?:-|$)/i.test(model)) {
     return { max_completion_tokens: limit, reasoning_effort: 'none' };
   }
@@ -74,4 +76,4 @@ async function improveCaption(text, config, options = {}) {
   }
 }
 
-module.exports = { completionUrl, improveCaption };
+module.exports = { DEFAULT_BASE, completionUrl, improveCaption };

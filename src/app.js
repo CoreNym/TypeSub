@@ -207,7 +207,7 @@ function showView(name) {
     else button.removeAttribute('aria-current');
   });
   qa('.view').forEach((view) => view.classList.toggle('active', view.id === `view-${name}`));
-  $('page-title').textContent = name === 'studio' ? '工作台' : '设置';
+  $('page-title').textContent = { studio: '工作台', history: '字幕历史', settings: '设置' }[name];
   $('page-subtitle').hidden = name !== 'studio';
   q('.main-content').scrollTop = 0;
 }
@@ -296,7 +296,7 @@ function demoText() {
   const text = t('欢迎来到 TypeSub，字幕正在逐个出现。');
   $('test-caption').value = text;
   setRecognition('demo', '示例字幕', '正在播放示例');
-  window.typeSub.submitCaption(text).catch((error) => showToast(error.message, 'error'));
+  window.typeSub.submitCaption(text, { startTest: true }).catch((error) => showToast(error.message, 'error'));
 }
 
 function manualCaption(replay = false) {
@@ -448,6 +448,44 @@ function srtTimestamp(ms) {
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)},${pad(ms % 1000, 3)}`;
 }
 
+function historyRow(cue) {
+  const row = document.createElement('li');
+  const timestamp = document.createElement('small');
+  timestamp.textContent = srtTimestamp(cue.startMs).slice(0, -4);
+  const caption = document.createElement('span');
+  caption.textContent = cue.text;
+  row.append(timestamp, caption);
+  return row;
+}
+
+async function connectHistory() {
+  const list = $('history-list');
+  let pending = [];
+  function apply(change) {
+    if (change.reset) list.replaceChildren();
+    else {
+      const row = historyRow(change.cue);
+      const existing = list.children[change.index];
+      if (existing) existing.replaceWith(row);
+      else list.append(row);
+    }
+    $('history-empty').hidden = Boolean(list.childElementCount);
+  }
+  window.typeSub.onTranscriptChange(change => {
+    if (pending) pending.push(change);
+    else apply(change);
+  });
+  try {
+    const cues = await window.typeSub.getTranscript();
+    list.replaceChildren(...cues.map(historyRow));
+    $('history-empty').hidden = Boolean(cues.length);
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+  pending.forEach(apply);
+  pending = null;
+}
+
 function formatSrt(cues) {
   return cues.map(({ startMs, endMs, text }, index) => {
     const line = text.replace(/[\r\n]+/g, ' ').trim();
@@ -472,7 +510,27 @@ async function exportSessionSrt() {
   }
 }
 
+function renderAiProvider() {
+  const ai = state.runtime.config.ai;
+  const provider = $('ai-provider').value;
+  const profile = ai.profiles[provider];
+  const modelPreset = $('ai-model-preset');
+  modelPreset.replaceChildren(...profile.models.map(model => new Option(model, model)), new Option('自定义模型', ''));
+  modelPreset.value = profile.models.includes(profile.model) ? profile.model : '';
+  $('ai-preset-field').hidden = !profile.models.length;
+  $('ai-model-field').hidden = Boolean(modelPreset.value);
+  $('ai-model').value = modelPreset.value ? '' : profile.model;
+  $('ai-base-url').value = profile.baseUrl;
+  $('ai-base-url').readOnly = provider !== 'custom';
+  $('ai-api-key').value = '';
+  $('ai-api-key').placeholder = profile.hasKey ? '已保存；留空保持不变' : '未设置时直接使用原文';
+  $('clear-ai-key').disabled = !profile.hasKey;
+  $('ai-status').textContent = provider !== ai.provider ? '保存后切换服务商' :
+    profile.hasKey && profile.model ? '已启用' : '未设置，使用原文';
+}
+
 function wireEvents() {
+  connectHistory();
   $('export-srt').addEventListener('click', exportSessionSrt);
   qa('[data-language-select]').forEach((select) => select.addEventListener('change', async (event) => {
     setLanguage(event.target.value);
@@ -498,20 +556,27 @@ function wireEvents() {
     }
   });
   const saveAi = async (clearKey) => {
-    const result = await window.typeSub.saveAiConfig(clearKey ? { apiKey: '' } : {
+    const provider = $('ai-provider').value;
+    if (!provider) return;
+    const result = await window.typeSub.saveAiConfig(clearKey ? { provider, apiKey: '' } : {
+      provider,
       apiKey: $('ai-api-key').value || undefined,
       baseUrl: $('ai-base-url').value,
-      model: $('ai-model').value
+      model: $('ai-model-preset').value || $('ai-model').value
     });
     if (!result.ok) {
       showToast(result.message, 'error');
       return;
     }
-    $('ai-api-key').value = '';
-    $('ai-api-key').placeholder = result.hasKey ? '已保存；留空保持不变' : '未设置时直接使用原文';
-    $('ai-status').textContent = result.hasKey && result.model ? '已启用' : '未设置，使用原文';
+    state.runtime.config.ai = result;
+    renderAiProvider();
     showToast(clearKey ? 'API Key 已清除' : 'AI 设置已保存');
   };
+  $('ai-provider').addEventListener('change', renderAiProvider);
+  $('ai-model-preset').addEventListener('change', () => {
+    $('ai-model-field').hidden = Boolean($('ai-model-preset').value);
+    if (!$('ai-model-field').hidden) $('ai-model').focus();
+  });
   $('save-ai').addEventListener('click', () => saveAi(false));
   $('clear-ai-key').addEventListener('click', () => saveAi(true));
   qa('.nav-item').forEach((button) => button.addEventListener('click', () => showView(button.dataset.view)));
@@ -626,10 +691,10 @@ async function bootstrap() {
   state.settings = { ...DEFAULT_SETTINGS, ...(runtime.config?.settings || {}) };
   renderOverlayStatus(runtime);
   $('version-label').textContent = `TypeSub v${runtime.version}`;
-  $('ai-base-url').value = runtime.config?.ai?.baseUrl || '';
-  $('ai-model').value = runtime.config?.ai?.model || '';
-  $('ai-api-key').placeholder = runtime.config?.ai?.hasKey ? '已保存；留空保持不变' : '未设置时直接使用原文';
-  $('ai-status').textContent = runtime.config?.ai?.hasKey && runtime.config?.ai?.model ? '已启用' : '未设置，使用原文';
+  const ai = runtime.config.ai;
+  $('ai-provider').replaceChildren(...Object.entries(ai.profiles).map(([id, profile]) => new Option(profile.name, id)));
+  $('ai-provider').value = ai.provider;
+  renderAiProvider();
   bindControlsFromState(); renderCaption();
   state.speechModel = runtime.speechModel;
   renderSpeechModel();

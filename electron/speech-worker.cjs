@@ -45,7 +45,7 @@ function createRecognizer(directory, report) {
       recognizer.reset(stream);
       previous = '';
     } else if (text && text !== previous) {
-      report({ type: 'partial', text });
+      report({ type: 'partial', text, startMs: firstTextMs, endMs });
       previous = text;
     }
   };

@@ -105,6 +105,10 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .manual-test input, .source-row input { flex: 1; min-width: 0; }
 #obs-url, .path-row code, output { font: 12px ui-monospace, monospace; }
 .settings-view { gap: 10px; }
+#history-list { margin: 0; padding: 0; list-style: none; }
+#history-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 14px; padding: 10px 0; overflow-wrap: anywhere; }
+#history-list li + li { border-top: 1px solid var(--line); }
+#history-list small { color: var(--muted); font-variant-numeric: tabular-nums; }
 .language-row .field-label { justify-content: space-between; font-weight: 600; }
 .setting-group { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .setting-group summary { padding: 15px 20px; cursor: pointer; font-weight: 600; }

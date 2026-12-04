@@ -6,7 +6,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { createOverlayServer, startConfiguredOverlay } = require('./overlay-server.cjs');
-const { completionUrl } = require('./ai-caption.cjs');
+const { providers, readAiSettings, profileFor, updateAiSettings } = require('./ai-settings.cjs');
 const { createCaptionPipeline } = require('./caption-pipeline.cjs');
 const { createSpeechModel } = require('./speech-model.cjs');
 
@@ -26,6 +26,7 @@ let captionVisible = true;
 const speechModel = createSpeechModel(path.join(dataDir, 'models'), (url, options) => net.fetch(url, options));
 const captions = createCaptionPipeline({
   command: engineCommand,
+  onTranscriptChange: change => mainWindow?.webContents.send('transcript-change', change),
   aiConfig: getAiConfig,
   onAiError: (error) => log(`AI caption fallback: ${error.message}`, 'WARN')
 });
@@ -57,8 +58,7 @@ function log(message, level = 'INFO') {
   fs.appendFileSync(logPath, line, 'utf8');
 }
 
-function getAiConfig() {
-  const ai = readConfig().ai || {};
+function getAiConfig(ai = profileFor(readAiSettings(readConfig().ai))) {
   try {
     const apiKey = ai.encryptedKey ? safeStorage.decryptString(Buffer.from(ai.encryptedKey, 'base64')) : ai.apiKey;
     return { ...ai, apiKey };
@@ -68,9 +68,21 @@ function getAiConfig() {
 }
 
 function migrateAiKey(config) {
-  if (!config.ai?.apiKey || !safeStorage.isEncryptionAvailable()) return;
-  config.ai.encryptedKey = safeStorage.encryptString(config.ai.apiKey).toString('base64');
-  delete config.ai.apiKey;
+  if (!config.ai || !safeStorage.isEncryptionAvailable()) return;
+  for (const profile of Object.values(config.ai.profiles || { legacy: config.ai })) {
+    if (!profile.apiKey) continue;
+    profile.encryptedKey = safeStorage.encryptString(profile.apiKey).toString('base64');
+    delete profile.apiKey;
+  }
+}
+
+function publicAiSettings(settings) {
+  const profiles = {};
+  for (const [id, preset] of Object.entries(providers)) {
+    const { baseUrl, model, apiKey } = getAiConfig(profileFor(settings, id));
+    profiles[id] = { name: preset.name, models: preset.models, baseUrl, model, hasKey: Boolean(apiKey) };
+  }
+  return { ...profiles[settings.provider], provider: settings.provider, profiles };
 }
 
 function speechStatus(status, data = {}) {
@@ -128,9 +140,11 @@ async function startRecognition(sampleRate) {
     } else if (event.type === 'partial' || event.type === 'final') {
       captions.submitSpeech(event, session.hasPartial);
       session.hasPartial = event.type !== 'final';
+      session.lastPartial = session.hasPartial ? event : undefined;
     } else if (event.type === 'rejected' && session.hasPartial) {
       captions.clear();
       session.hasPartial = false;
+      session.lastPartial = undefined;
     }
   });
   child.once('exit', (code) => {
@@ -353,7 +367,6 @@ app.on('before-quit', (event) => {
 
 async function runtimeInfo() {
   const config = readConfig();
-  const ai = getAiConfig();
   return {
     version: app.getVersion(),
     firstRun: !config.onboarded,
@@ -363,7 +376,7 @@ async function runtimeInfo() {
     config: {
       language: config.language || (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en'),
       settings: config.settings || {},
-      ai: { baseUrl: ai.baseUrl || '', model: ai.model || '', hasKey: Boolean(ai.apiKey) }
+      ai: publicAiSettings(readAiSettings(config.ai))
     },
     speechModel: await speechModel.status()
   };
@@ -404,7 +417,12 @@ function sendSpeechAudio(id, samples) {
   session.child.postMessage({ samples, sampleRate: session.sampleRate });
 }
 function stopSpeech(id) {
-  if (id === undefined || recognition?.id === id) stopRecognition();
+  if (id === undefined || recognition?.id === id) {
+    if (recognition?.lastPartial) {
+      captions.recordCue(recognition.lastPartial);
+    }
+    stopRecognition();
+  }
   return { ok: true };
 }
 
@@ -427,33 +445,27 @@ function saveLanguage(language) {
 
 function saveAiConfig(next) {
   const config = readConfig();
-  const baseUrl = String(next.baseUrl ?? config.ai?.baseUrl ?? '').trim();
-  const model = String(next.model ?? config.ai?.model ?? '').trim();
-  const key = next.apiKey === undefined ? undefined : String(next.apiKey).trim();
   try {
-    if (next.baseUrl !== undefined && baseUrl) completionUrl(baseUrl);
-    if (key && !safeStorage.isEncryptionAvailable()) throw new Error('系统加密存储不可用，无法保存 API Key。');
-    config.ai = { ...config.ai, baseUrl, model };
-    if (key !== undefined) {
-      delete config.ai.apiKey;
-      if (key) config.ai.encryptedKey = safeStorage.encryptString(key).toString('base64');
-      else delete config.ai.encryptedKey;
-    }
+    config.ai = updateAiSettings(readAiSettings(config.ai), next, safeStorage);
     writeConfig(config);
     captions.cancelCorrection();
-    return { ok: true, hasKey: Boolean(getAiConfig().apiKey), model };
+    return { ok: true, ...publicAiSettings(config.ai) };
   } catch (error) {
     return { ok: false, message: error.message };
   }
 }
 
-function submitCaption({ text, revise = false, optimize = false, clear = false }) {
+function submitCaption({ text, revise = false, optimize = false, clear = false, startTest = false }) {
   if (clear) {
     captions.clear();
-    if (recognition) recognition.hasPartial = false;
+    if (recognition) {
+      recognition.hasPartial = false;
+      recognition.lastPartial = undefined;
+    }
     return { ok: true };
   }
   stopRecognition({ clear: false });
+  if (startTest) captions.startTranscript();
   return { ok: captions.submit(String(text || ''), { revise, optimize }) };
 }
 

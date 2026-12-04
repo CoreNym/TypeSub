@@ -15,6 +15,7 @@
         <button class="nav-item brand active" data-view="studio" aria-current="page" aria-label="TypeSub 工作台" title="工作台">
           <span class="brand-mark" aria-hidden="true"><i></i></span><strong>TypeSub</strong>
         </button>
+        <button class="nav-item" data-view="history">字幕历史</button>
         <button class="nav-item" data-view="settings"><span aria-hidden="true">⚙︎</span>设置</button>
       </nav>
       <div class="header-status" role="status">
@@ -38,8 +39,8 @@
           </div>
           <div class="quick-actions">
             <button class="primary-btn recognition-btn" id="toggle-recognition" disabled><span id="recognition-icon" class="action-icon mic-icon" aria-hidden="true"></span><span id="recognition-label">开始识别</span></button>
-            <button class="secondary-btn" id="try-demo"><span aria-hidden="true">▶</span>试一试</button>
-            <button class="secondary-btn icon-btn" id="clear-caption" aria-label="清空字幕" title="清空字幕"><span class="trash-icon" aria-hidden="true"></span></button>
+            <button class="secondary-btn" id="try-demo"><span aria-hidden="true">▶</span>开始测试</button>
+            <button class="secondary-btn" id="clear-caption">清空画布</button>
             <span class="action-spacer"></span>
             <button class="secondary-btn" id="toggle-canvas"><span id="canvas-icon" class="eye-icon off" aria-hidden="true"></span><span id="canvas-label">隐藏字幕</span></button>
             <span class="workspace-status" id="workspace-status">启动中</span>
@@ -70,9 +71,16 @@
             <div class="status-row"><span>识别语言</span><b>普通话 / English</b></div>
             <div class="status-row"><span>字幕动画</span><b>逐字显示</b></div>
             <div class="status-row mic-level"><span>麦克风电平</span><div class="level-bar"><i id="level-bar"></i></div><b id="level-value">--</b></div>
-            <button class="secondary-btn align-start" id="export-srt">导出 SRT 字幕</button>
-            <p class="field-help">可随时导出本轮已断句的字幕。开始下一轮识别前，请先保存。</p>
           </section>
+        </section>
+
+        <section class="view form-stack" id="view-history" aria-labelledby="page-title">
+          <div class="inline-actions"><button class="secondary-btn" id="export-srt">导出 SRT 字幕</button></div>
+          <p class="field-help">重新开始测试或识别时，会清空上一轮字幕。</p>
+          <div class="panel">
+            <p class="field-help" id="history-empty">本轮还没有已断句的字幕</p>
+            <ol id="history-list"></ol>
+          </div>
         </section>
 
         <section class="view settings-view" id="view-settings" aria-labelledby="page-title">
@@ -92,9 +100,11 @@
           <details class="setting-group ai-settings" id="settings-ai">
             <summary>AI 优化</summary>
             <div class="setting-fields form-stack">
+              <label class="field-label">服务商<select id="ai-provider"></select></label>
+              <label class="field-label">API Base URL<input id="ai-base-url" type="url" placeholder="https://example.com/v1"></label>
+              <label class="field-label" id="ai-preset-field">模型预设<select id="ai-model-preset"></select></label>
+              <label class="field-label" id="ai-model-field">模型名称<input id="ai-model" type="text" spellcheck="false"></label>
               <label class="field-label">API Key<input id="ai-api-key" type="password" autocomplete="off" placeholder="未设置时直接使用原文"></label>
-              <label class="field-label">API Base URL<input id="ai-base-url" type="url" placeholder="https://api.openai.com/v1"></label>
-              <label class="field-label">模型名称<input id="ai-model" type="text" placeholder="例如 gpt-4.1-nano"></label>
               <div class="inline-actions"><button class="primary-btn" id="save-ai">保存 AI 设置</button><button class="secondary-btn" id="clear-ai-key">清除 Key</button><span id="ai-status" role="status">未设置，使用原文</span></div>
               <p class="field-help">启用后只将每段已辨识文字发送到你设置的服务。</p>
             </div>

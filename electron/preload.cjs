@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('typeSub', {
   submitCaption: (text, options) => ipcRenderer.invoke('submit-caption', { text, ...options }),
   setCaptionVisible: (visible) => ipcRenderer.invoke('set-caption-visible', visible),
   getTranscript: () => ipcRenderer.invoke('get-transcript'),
+  onTranscriptChange: callback => ipcRenderer.on('transcript-change', (_event, change) => callback(change)),
   exportSrt: (content) => ipcRenderer.invoke('export-srt', content),
   copyText: (value) => ipcRenderer.invoke('copy-text', String(value)),
   openPath: (target) => ipcRenderer.invoke('open-path', target),

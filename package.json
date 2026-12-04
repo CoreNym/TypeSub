@@ -13,7 +13,7 @@
     "test:ui": "electron tests/electron-studio.cjs",
     "test:engine": "cargo test --locked --manifest-path rust/Cargo.toml",
     "start": "npm run build:engine && electron .",
-    "dev": "npm run build:engine && electron .",
+    "dev": "electron .",
     "pack": "npm run build:engine && electron-builder --dir",
     "dist:setup": "npm run dist:windows",
     "dist:windows": "npm run build:engine && electron-builder --win nsis --x64",

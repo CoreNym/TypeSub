@@ -93,6 +93,10 @@ const ENGLISH = {
   '开始识别': 'Start recognition',
   '暂停识别': 'Pause recognition',
   '试一试': 'Try it',
+  '开始测试': 'Start test',
+  '清空画布': 'Clear canvas',
+  '字幕历史': 'Caption history',
+  '重新开始测试或识别时，会清空上一轮字幕。': 'Starting a new test or recognition session clears the previous captions.',
   '字幕画布': 'Caption canvas',
   '测试字幕': 'Test caption',
   '在这里输入文字，直播软件中实时显示': 'Type a caption to show it live in OBS',
@@ -156,6 +160,13 @@ const ENGLISH = {
   '未设置时直接使用原文': 'Uses raw captions until configured',
   '已保存；留空保持不变': 'Saved; leave blank to keep the current key',
   '模型名称': 'Model name',
+  '服务商': 'Provider',
+  '模型预设': 'Model preset',
+  '自定义': 'Custom',
+  '自定义模型': 'Custom model',
+  '保存后切换服务商': 'Save to switch providers',
+  '无效的 AI 服务商': 'Invalid AI provider',
+  '请填写 API Base URL': 'Enter an API base URL',
   '例如 gpt-4.1-nano': 'e.g. gpt-4.1-nano',
   '支持兼容 Chat Completions 的 API。启用后只将每段已辨识文字发送到你设置的服务。': 'Supports Chat Completions-compatible APIs. Each completed utterance is sent only to the service you configure.',
   '保存 AI 设置': 'Save AI settings',
@@ -275,7 +286,7 @@ function t(text) {
 }
 
 function translateNode(node) {
-  if (node.parentElement?.closest('#caption-lines, #caption-pinyin')) return;
+  if (node.parentElement?.closest('#caption-lines, #caption-pinyin, #history-list')) return;
   const current = node.nodeValue;
   let source = sourceText.get(node);
   if (source === undefined || (current !== source && current !== englishText(source))) {
@@ -288,7 +299,7 @@ function translateNode(node) {
 }
 
 function translateElement(element) {
-  if (element.closest('#caption-lines, #caption-pinyin')) return;
+  if (element.closest('#caption-lines, #caption-pinyin, #history-list')) return;
   for (const attr of ['placeholder', 'title', 'aria-label']) {
     if (!element.hasAttribute(attr)) continue;
     const current = element.getAttribute(attr);

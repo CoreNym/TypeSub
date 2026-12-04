@@ -49,13 +49,35 @@ async function verify(win) {
     assert.deepEqual(await js('(' + checkLayout.toString() + ')()'), []);
   }
   await js(`document.querySelector('[data-view="settings"]').click();
+    const provider = document.querySelector('#ai-provider');
+    provider.value = 'anthropic';
+    provider.dispatchEvent(new Event('change'));
+    document.querySelector('#save-ai').click();`);
+  const ai = (await js('window.typeSub.getRuntime()')).config.ai;
+  assert.equal(ai.provider, 'anthropic');
+  assert.equal(ai.model, ai.profiles.anthropic.models[0]);
+  assert.equal(ai.baseUrl, 'https://api.anthropic.com/v1');
+  await js(`const modelPreset = document.querySelector('#ai-model-preset');
+    modelPreset.value = '';
+    modelPreset.dispatchEvent(new Event('change'));
     document.querySelector('#ai-model').value = 'caption-test';
     document.querySelector('#save-ai').click();`);
   assert.equal((await js('window.typeSub.getRuntime()')).config.ai.model, 'caption-test');
   assert.equal((await js('window.typeSub.getRuntime()')).config.language, 'en');
   await js('document.querySelector("#settings-back").click()');
   assert.equal(await js('document.querySelector(".view.active").id'), 'view-studio');
-  await js('document.querySelector("#export-srt").click()');
+  await js(`document.querySelector('[data-view="history"]').click()`);
+  assert.equal(await js('document.querySelector("#page-title").textContent'), 'Caption history');
+  const cue = { startMs: 1200, endMs: 2100, text: '工作台' };
+  win.webContents.send('transcript-change', { index: 0, cue });
+  assert.equal(await js('document.querySelector("#history-list li span").textContent'), cue.text);
+  win.webContents.send('transcript-change', { index: 0, cue: { ...cue, text: '工作台。' } });
+  assert.deepEqual(await js('Array.from(document.querySelectorAll("#history-list li span"), node => node.textContent)'), ['工作台。']);
+  await js(`document.querySelector('[data-view="studio"]').click(); document.querySelector('#try-demo').click();`);
+  await js('window.typeSub.getTranscript()');
+  await js(`document.querySelector('[data-view="history"]').click()`);
+  assert.equal(await js('document.querySelector("#history-list").childElementCount'), 0);
+  await js('document.querySelector("#view-history #export-srt").click()');
   for (let attempt = 0; !await js('document.querySelector("#toast-stack").textContent.includes("No completed captions")'); attempt++) {
     assert.ok(attempt < 50, 'Export should report an empty session');
     await delay(100);

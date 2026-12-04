@@ -3,6 +3,26 @@ const { test } = require('node:test');
 const { createCaptionPipeline } = require('../electron/caption-pipeline.cjs');
 const { createOverlayServer, startConfiguredOverlay } = require('../electron/overlay-server.cjs');
 const { improveCaption } = require('../electron/ai-caption.cjs');
+const { readAiSettings, updateAiSettings, profileFor } = require('../electron/ai-settings.cjs');
+
+test('switching AI providers preserves legacy settings and isolates credentials', () => {
+  const legacy = { baseUrl: 'http://localhost:1234/v1', model: 'local', encryptedKey: 'old' };
+  const settings = readAiSettings(legacy);
+  assert.equal(settings.provider, 'custom');
+  assert.deepEqual(profileFor(settings), legacy);
+  const anthropic = updateAiSettings(settings, { provider: 'anthropic' });
+  assert.equal(profileFor(anthropic).model, 'claude-haiku-5-5');
+  assert.equal(profileFor(anthropic).encryptedKey, undefined);
+  assert.deepEqual(profileFor(updateAiSettings(anthropic, { provider: 'custom' })), legacy);
+  const cleared = updateAiSettings(anthropic, { provider: 'custom', apiKey: '' });
+  assert.equal(cleared.provider, 'anthropic');
+  assert.equal(profileFor(cleared, 'custom').encryptedKey, undefined);
+  const changed = updateAiSettings(settings, { provider: 'custom', baseUrl: 'https://example.org/v1' });
+  assert.equal(profileFor(changed).encryptedKey, undefined);
+  assert.throws(() => updateAiSettings(settings, { provider: 'custom', baseUrl: '' }));
+  assert.equal(readAiSettings({ baseUrl: 'https://api.deepseek.com/v1/' }).provider, 'deepseek');
+  assert.equal(profileFor(readAiSettings({ encryptedKey: 'old' })).model, '');
+});
 
 test('ASR is displayed immediately and an old AI correction cannot replace new speech', async () => {
   const commands = [];
