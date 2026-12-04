@@ -7,10 +7,6 @@ edition = "2021"
 name = "typesub-engine"
 path = "src/main.rs"
 
-[[bin]]
-name = "typesub-elevate"
-path = "src/elevate.rs"
-
 [dependencies]
 pinyin_pro = "3.29.4"
 

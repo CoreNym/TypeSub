@@ -3,6 +3,26 @@ const { test } = require('node:test');
 const { createCaptionPipeline } = require('../electron/caption-pipeline.cjs');
 const { createOverlayServer, startConfiguredOverlay } = require('../electron/overlay-server.cjs');
 const { improveCaption } = require('../electron/ai-caption.cjs');
+const { readAiSettings, updateAiSettings, profileFor } = require('../electron/ai-settings.cjs');
+
+test('switching AI providers preserves legacy settings and isolates credentials', () => {
+  const legacy = { baseUrl: 'http://localhost:1234/v1', model: 'local', encryptedKey: 'old' };
+  const settings = readAiSettings(legacy);
+  assert.equal(settings.provider, 'custom');
+  assert.deepEqual(profileFor(settings), legacy);
+  const anthropic = updateAiSettings(settings, { provider: 'anthropic' });
+  assert.equal(profileFor(anthropic).model, 'claude-haiku-5-5');
+  assert.equal(profileFor(anthropic).encryptedKey, undefined);
+  assert.deepEqual(profileFor(updateAiSettings(anthropic, { provider: 'custom' })), legacy);
+  const cleared = updateAiSettings(anthropic, { provider: 'custom', apiKey: '' });
+  assert.equal(cleared.provider, 'anthropic');
+  assert.equal(profileFor(cleared, 'custom').encryptedKey, undefined);
+  const changed = updateAiSettings(settings, { provider: 'custom', baseUrl: 'https://example.org/v1' });
+  assert.equal(profileFor(changed).encryptedKey, undefined);
+  assert.throws(() => updateAiSettings(settings, { provider: 'custom', baseUrl: '' }));
+  assert.equal(readAiSettings({ baseUrl: 'https://api.deepseek.com/v1/' }).provider, 'deepseek');
+  assert.equal(profileFor(readAiSettings({ encryptedKey: 'old' })).model, '');
+});
 
 test('ASR is displayed immediately and an old AI correction cannot replace new speech', async () => {
   const commands = [];
@@ -115,4 +135,30 @@ test('OBS preserves the saved URL during a port conflict and retries the same ad
   const retried = await Promise.all([start(), start()]);
   assert.deepEqual(retried, [original, original]);
   assert.equal(writes.length, 1);
+});
+
+test('session export keeps one timed cue per final utterance and applies accepted AI edits in place', async () => {
+  const corrections = [];
+  const captions = createCaptionPipeline({
+    command: () => true,
+    aiConfig: () => ({ apiKey: 'test', model: 'test' }),
+    improve: () => new Promise(resolve => corrections.push(resolve)),
+    onAiError: assert.fail
+  });
+  const final = { type: 'final', text: '你好', startMs: 300, endMs: 1500 };
+  captions.submitSpeech({ type: 'partial', text: '你' }, false);
+  captions.submitSpeech(final, true);
+  corrections[0]('你好！');
+  await new Promise(setImmediate);
+  captions.submitSpeech({ ...final, startMs: 2200, endMs: 3100 }, false);
+  captions.clear();
+  corrections[1]('迟到的校对');
+  captions.submit('手动测试');
+  await new Promise(setImmediate);
+  assert.deepEqual(captions.getTranscript(), [
+    { startMs: 300, endMs: 1500, text: '你好！' },
+    { startMs: 2200, endMs: 3100, text: '你好' }
+  ]);
+  captions.startTranscript();
+  assert.deepEqual(captions.getTranscript(), []);
 });

@@ -1,7 +1,8 @@
 const { improveCaption } = require('./ai-caption.cjs');
 
-function createCaptionPipeline({ command, aiConfig, onAiError, improve = improveCaption }) {
+function createCaptionPipeline({ command, aiConfig, onAiError, onTranscriptChange = () => {}, improve = improveCaption }) {
   let correction;
+  let transcript = [];
 
   function cancelCorrection() {
     correction?.abort();
@@ -13,7 +14,7 @@ function createCaptionPipeline({ command, aiConfig, onAiError, improve = improve
     command('clear');
   }
 
-  function submit(text, { revise = false, optimize = false } = {}) {
+  function submit(text, { revise = false, optimize = false, cue } = {}) {
     cancelCorrection();
     const raw = text.trim().slice(0, 4000);
     if (!raw) return command('clear');
@@ -26,7 +27,13 @@ function createCaptionPipeline({ command, aiConfig, onAiError, improve = improve
     correction = controller;
     improve(raw, config, { signal: controller.signal })
       .then((output) => {
-        if (correction === controller && output !== raw) command('partial', output);
+        if (correction === controller && output !== raw) {
+          if (cue) {
+            cue.text = output;
+            onTranscriptChange({ index: transcript.length - 1, cue });
+          }
+          command('partial', output);
+        }
       })
       .catch((error) => {
         if (correction === controller) onAiError(error);
@@ -37,7 +44,28 @@ function createCaptionPipeline({ command, aiConfig, onAiError, improve = improve
     return accepted;
   }
 
-  return { clear, submit, cancelCorrection };
+  function recordCue({ startMs, endMs, text }) {
+    const cue = { startMs, endMs, text };
+    transcript.push(cue);
+    onTranscriptChange({ index: transcript.length - 1, cue });
+    return cue;
+  }
+
+  function submitSpeech(event, revise) {
+    const final = event.type === 'final';
+    const cue = final ? recordCue(event) : undefined;
+    return submit(event.text, { revise, optimize: final, cue });
+  }
+
+  return {
+    clear, submit, submitSpeech, recordCue, cancelCorrection,
+    startTranscript() {
+      cancelCorrection();
+      transcript = [];
+      onTranscriptChange({ reset: true });
+    },
+    getTranscript() { return transcript; }
+  };
 }
 
 module.exports = { createCaptionPipeline };

@@ -89,32 +89,31 @@ test('manual caption input submits only committed composition text', () => {
   ]);
 });
 
-test('the same studio adapter routes requests through both native window hosts', async () => {
-  const source = rendererSource('native-host.js');
-  for (const platform of ['mac', 'windows']) {
-    const requests = [];
-    const classes = new Set();
-    const host = { postMessage: (message) => requests.push(message) };
-    const window = {};
-    let receive;
-    if (platform === 'mac') window.webkit = { messageHandlers: { typeSub: host } };
-    else window.chrome = { webview: { ...host, addEventListener: (_, callback) => { receive = (data) => callback({ data }); } } };
-    vm.runInNewContext(source, { window, document: { documentElement: { classList: classes } } });
-    if (platform === 'mac') receive = window.receiveTypeSub;
-
-    const runtime = window.typeSub.getRuntime();
-    const save = window.typeSub.saveAiConfig({ model: 'caption-model', apiKey: undefined });
-    assert.deepEqual(requests.map(({ method }) => method), ['runtime', 'ai']);
-    assert.equal(Object.hasOwn(requests[1].args[0], 'apiKey'), false);
-    receive({ type: 'response', id: requests[1].id, error: 'Could not save' });
-    receive({ type: 'response', id: requests[0].id, data: { version: '1.0' } });
-    await assert.rejects(save, /Could not save/);
-    assert.deepEqual(await runtime, { version: '1.0' });
-
-    const frames = [];
-    window.typeSub.onEngineFrame((frame) => frames.push(frame));
-    receive({ type: 'frame', data: { typed: '字幕' } });
-    assert.deepEqual(frames, [{ typed: '字幕' }]);
-    assert.equal(classes.has('native-windows'), platform === 'windows');
-  }
+test('session export saves a timed UTF-8 subtitle snapshot and handles empty sessions and cancellation', async () => {
+  const button = {};
+  const cues = [];
+  const saves = [];
+  const feedback = [];
+  let saved = false;
+  const context = vm.createContext({
+    document: { getElementById: () => button },
+    window: { typeSub: {
+      getTranscript: async () => cues,
+      exportSrt: async content => { saves.push(content); return saved; }
+    } }
+  });
+  vm.runInContext(rendererSource('app.js').replace(/\nbootstrap\(\);\s*$/, ''), context);
+  context.showToast = message => feedback.push(message);
+  await context.exportSessionSrt();
+  assert.deepEqual(saves, []);
+  assert.deepEqual(feedback, ['本轮还没有已断句的字幕']);
+  cues.push({ startMs: 1250, endMs: 2034, text: '你好' },
+    { startMs: 3600005, endMs: 3603000, text: 'Hello\n\nworld' });
+  await context.exportSessionSrt();
+  assert.equal(feedback.length, 1);
+  saved = true;
+  await context.exportSessionSrt();
+  assert.equal(feedback.at(-1), 'SRT 字幕已导出');
+  assert.equal(saves[1], '1\r\n00:00:01,250 --> 00:00:02,034\r\n你好\r\n\r\n2\r\n01:00:00,005 --> 01:00:03,000\r\nHello world\r\n\r\n');
+  assert.equal(button.disabled, false);
 });

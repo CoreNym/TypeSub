@@ -12,11 +12,12 @@ contextBridge.exposeInMainWorld('typeSub', {
   saveAiConfig: (settings) => ipcRenderer.invoke('set-ai-config', settings),
   submitCaption: (text, options) => ipcRenderer.invoke('submit-caption', { text, ...options }),
   setCaptionVisible: (visible) => ipcRenderer.invoke('set-caption-visible', visible),
+  getTranscript: () => ipcRenderer.invoke('get-transcript'),
+  onTranscriptChange: callback => ipcRenderer.on('transcript-change', (_event, change) => callback(change)),
+  exportSrt: (content) => ipcRenderer.invoke('export-srt', content),
   copyText: (value) => ipcRenderer.invoke('copy-text', String(value)),
   openPath: (target) => ipcRenderer.invoke('open-path', target),
-  requestAdmin: () => ipcRenderer.invoke('request-admin'),
   onSpeech: (callback) => ipcRenderer.on('speech-event', (_event, data) => callback(data)),
   onEngineFrame: (callback) => ipcRenderer.on('engine-frame', (_event, data) => callback(data)),
-  onElevationResult: (callback) => ipcRenderer.on('elevation-result', (_event, data) => callback(data)),
   onHotkey: (callback) => ipcRenderer.on('hotkey', (_event, action) => callback(action))
 });

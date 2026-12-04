@@ -1,0 +1,104 @@
+// Run with Electron so the test uses the production window, preload and renderer.
+const { app } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'typesub-studio-test-'));
+app.setPath('appData', profile);
+app.setPath('userData', profile);
+app.setPath('sessionData', profile);
+
+async function checkLayout() {
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  const selector = document.querySelector('[data-language-select]');
+  const failures = [];
+  for (const language of ['zh-CN', 'en']) {
+    document.querySelector('[data-view="settings"]').click();
+    selector.value = language;
+    selector.dispatchEvent(new Event('change'));
+    for (const group of document.querySelectorAll('#view-settings details')) group.open = true;
+    for (const tab of document.querySelectorAll('.nav-item')) {
+      tab.click();
+      await frame();
+      const page = document.querySelector('.view.active');
+      const content = document.querySelector('.main-content');
+      if (page.id !== 'view-' + tab.dataset.view || !page.getBoundingClientRect().height ||
+          content.scrollWidth > content.clientWidth + 1 ||
+          document.documentElement.scrollWidth > innerWidth + 1) {
+        failures.push([language, tab.dataset.view, innerWidth, content.scrollWidth, content.clientWidth]);
+      }
+    }
+  }
+  document.querySelector('[data-view="studio"]').click();
+  return failures;
+}
+
+async function verify(win) {
+  const js = expression => win.webContents.executeJavaScript(expression);
+  for (let attempt = 0; !await js('!!document.querySelector("#obs-url")?.value'); attempt++) {
+    assert.ok(attempt < 100, 'The studio must finish initialization and connect to the OBS service');
+    await delay(100);
+  }
+  win.setMinimumSize(320, 320);
+  for (const [width, height] of [[1120, 780], [940, 680], [720, 540], [480, 640]]) {
+    win.setContentSize(width, height);
+    await delay(100);
+    assert.deepEqual(await js('(' + checkLayout.toString() + ')()'), []);
+  }
+  await js(`document.querySelector('[data-view="settings"]').click();
+    const provider = document.querySelector('#ai-provider');
+    provider.value = 'anthropic';
+    provider.dispatchEvent(new Event('change'));
+    document.querySelector('#save-ai').click();`);
+  const ai = (await js('window.typeSub.getRuntime()')).config.ai;
+  assert.equal(ai.provider, 'anthropic');
+  assert.equal(ai.model, ai.profiles.anthropic.models[0]);
+  assert.equal(ai.baseUrl, 'https://api.anthropic.com/v1');
+  await js(`const modelPreset = document.querySelector('#ai-model-preset');
+    modelPreset.value = '';
+    modelPreset.dispatchEvent(new Event('change'));
+    document.querySelector('#ai-model').value = 'caption-test';
+    document.querySelector('#save-ai').click();`);
+  assert.equal((await js('window.typeSub.getRuntime()')).config.ai.model, 'caption-test');
+  assert.equal((await js('window.typeSub.getRuntime()')).config.language, 'en');
+  await js('document.querySelector("#settings-back").click()');
+  assert.equal(await js('document.querySelector(".view.active").id'), 'view-studio');
+  await js(`document.querySelector('[data-view="history"]').click()`);
+  assert.equal(await js('document.querySelector("#page-title").textContent'), 'Caption history');
+  const cue = { startMs: 1200, endMs: 2100, text: '工作台' };
+  win.webContents.send('transcript-change', { index: 0, cue });
+  assert.equal(await js('document.querySelector("#history-list li span").textContent'), cue.text);
+  win.webContents.send('transcript-change', { index: 0, cue: { ...cue, text: '工作台。' } });
+  assert.deepEqual(await js('Array.from(document.querySelectorAll("#history-list li span"), node => node.textContent)'), ['工作台。']);
+  await js(`document.querySelector('[data-view="studio"]').click(); document.querySelector('#try-demo').click();`);
+  await js('window.typeSub.getTranscript()');
+  await js(`document.querySelector('[data-view="history"]').click()`);
+  assert.equal(await js('document.querySelector("#history-list").childElementCount'), 0);
+  await js('document.querySelector("#view-history #export-srt").click()');
+  for (let attempt = 0; !await js('document.querySelector("#toast-stack").textContent.includes("No completed captions")'); attempt++) {
+    assert.ok(attempt < 50, 'Export should report an empty session');
+    await delay(100);
+  }
+  console.log(process.platform + ': studio, settings, language and AI preferences, four window sizes and SRT export passed');
+}
+
+const timeout = setTimeout(() => { console.error('Studio smoke test timed out'); app.exit(1); }, 45000);
+app.once('browser-window-created', (_event, win) => {
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      await verify(win);
+      clearTimeout(timeout);
+      app.quit();
+    } catch (error) {
+      console.error(error);
+      app.exit(1);
+    }
+  });
+});
+app.on('quit', () => {
+  try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* Chromium may still hold the test profile on Windows. */ }
+});
+require('../electron/main.cjs');

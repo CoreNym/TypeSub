@@ -10,23 +10,18 @@
 <body>
   <div class="window-drag-region" aria-hidden="true"></div>
   <div class="app-shell">
-    <aside class="sidebar">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"><i></i></span>
-        <div><strong>TypeSub</strong><span>实时字幕工作台</span></div>
-      </div>
-      <nav class="nav">
-        <button class="nav-item active" data-view="studio" aria-current="page"><span class="nav-icon" aria-hidden="true">▦</span>工作台</button>
-        <button class="nav-item" data-view="appearance"><span class="nav-icon" aria-hidden="true">Aa</span>外观</button>
-        <button class="nav-item" data-view="input"><span class="nav-icon mic-icon" aria-hidden="true"></span>输入</button>
-        <button class="nav-item" data-view="ai"><span class="nav-icon" aria-hidden="true">✧</span>AI 优化</button>
-        <button class="nav-item" data-view="presets"><span class="nav-icon" aria-hidden="true">⊞</span>预设</button>
-        <button class="nav-item" data-view="diagnostics"><span class="nav-icon" aria-hidden="true">⌁</span>诊断</button>
+    <header class="topbar">
+      <nav class="top-nav">
+        <button class="nav-item brand active" data-view="studio" aria-current="page" aria-label="TypeSub 工作台" title="工作台">
+          <span class="brand-mark" aria-hidden="true"><i></i></span><strong>TypeSub</strong>
+        </button>
+        <button class="nav-item" data-view="history">字幕历史</button>
+        <button class="nav-item" data-view="settings"><span aria-hidden="true">⚙︎</span>设置</button>
       </nav>
-      <div class="sidebar-footer" role="status">
-        <span class="health-dot"></span><span id="side-status">待机</span>
+      <div class="header-status" role="status">
+        <span class="health-dot"></span><span id="header-status">待机</span>
       </div>
-    </aside>
+    </header>
 
     <main class="main-content">
       <div class="page-content">
@@ -44,8 +39,8 @@
           </div>
           <div class="quick-actions">
             <button class="primary-btn recognition-btn" id="toggle-recognition" disabled><span id="recognition-icon" class="action-icon mic-icon" aria-hidden="true"></span><span id="recognition-label">开始识别</span></button>
-            <button class="secondary-btn" id="try-demo"><span aria-hidden="true">▶</span>试一试</button>
-            <button class="secondary-btn icon-btn" id="clear-caption" aria-label="清空字幕" title="清空字幕"><span class="trash-icon" aria-hidden="true"></span></button>
+            <button class="secondary-btn" id="try-demo"><span aria-hidden="true">▶</span>开始测试</button>
+            <button class="secondary-btn" id="clear-caption">清空画布</button>
             <span class="action-spacer"></span>
             <button class="secondary-btn" id="toggle-canvas"><span id="canvas-icon" class="eye-icon off" aria-hidden="true"></span><span id="canvas-label">隐藏字幕</span></button>
             <span class="workspace-status" id="workspace-status">启动中</span>
@@ -70,81 +65,95 @@
             <p class="field-help">在 OBS 中添加“浏览器”来源并粘贴此地址。</p>
             <p class="field-help source-error" id="source-error" role="status" hidden></p>
           </div>
-          <div class="workspace-details">
-            <section class="form-stack">
-              <div class="section-title"><h2>识别设置</h2><p>优先使用设备端识别</p></div>
-              <label class="switch-row"><span>拼音标注</span><input type="checkbox" id="studio-pinyin" checked></label>
-              <label class="switch-row"><span>显示声调</span><input type="checkbox" id="studio-tone" checked></label>
-              <label class="range-row"><span>逐字间隔</span><input type="range" id="studio-interval" min="20" max="200" value="45"><output id="studio-interval-value">45 ms</output></label>
-            </section>
-            <section class="form-stack">
-              <div class="section-title"><h2>输出状态</h2><p>当前会话</p></div>
-              <div class="status-row"><span>识别引擎</span><b id="engine-status">未启动</b></div>
-              <div class="status-row"><span>识别语言</span><b>普通话 / English</b></div>
-              <div class="status-row"><span>字幕动画</span><b>逐字显示</b></div>
-              <div class="status-row mic-level"><span>麦克风电平</span><div class="level-bar"><i id="level-bar"></i></div><b id="level-value">--</b></div>
-            </section>
+          <section class="output-status form-stack">
+            <div class="section-title"><h2>输出状态</h2><p>当前会话</p></div>
+            <div class="status-row"><span>识别引擎</span><b id="engine-status">未启动</b></div>
+            <div class="status-row"><span>识别语言</span><b>普通话 / English</b></div>
+            <div class="status-row"><span>字幕动画</span><b>逐字显示</b></div>
+            <div class="status-row mic-level"><span>麦克风电平</span><div class="level-bar"><i id="level-bar"></i></div><b id="level-value">--</b></div>
+          </section>
+        </section>
+
+        <section class="view form-stack" id="view-history" aria-labelledby="page-title">
+          <div class="inline-actions"><button class="secondary-btn" id="export-srt">导出 SRT 字幕</button></div>
+          <p class="field-help">重新开始测试或识别时，会清空上一轮字幕。</p>
+          <div class="panel">
+            <p class="field-help" id="history-empty">本轮还没有已断句的字幕</p>
+            <ol id="history-list"></ol>
           </div>
         </section>
 
-        <section class="view panel form-stack" id="view-appearance" aria-labelledby="page-title">
-          <div class="section-title"><h2>字幕外观</h2><p>调整 OBS 字幕的样式与排版</p></div>
-          <div class="segmented-row"><span>排版方向</span><div class="segmented" id="orientation-switch"><button data-value="horizontal">横排</button><button data-value="vertical">竖排</button></div></div>
-          <div class="segmented-row"><span>对齐</span><div class="segmented"><button class="layout-choice" data-direction="left">左起</button><button class="layout-choice" data-direction="center">居中</button><button class="layout-choice" data-direction="right">右起</button></div></div>
-          <label class="field-label" id="vertical-position">纵向锚点<select id="vertical-anchor"><option value="top">顶部</option><option value="center">居中</option><option value="bottom">底部</option></select></label>
-          <label class="field-label">折行策略<select id="center-mode"><option value="block">整块居中</option><option value="line">逐行居中</option></select></label>
-          <label class="range-row"><span>字号</span><input type="range" id="font-size" value="64" min="24" max="200"><output id="font-size-value">64 pt</output></label>
-          <label class="range-row"><span>拼音字号比例</span><input type="range" id="pinyin-size" min="35" max="75" value="55"><output id="pinyin-size-value">55%</output></label>
-          <label class="field-label">字体<input id="font-family" type="text" placeholder="PingFang SC" list="caption-fonts" maxlength="80"><datalist id="caption-fonts"><option value="PingFang SC"><option value="Microsoft YaHei UI"><option value="Source Han Sans SC"><option value="SimHei"></datalist></label>
-          <div class="color-row"><label>文字颜色<input type="color" id="text-color" value="#ffffff"></label><label>描边颜色<input type="color" id="outline-color" value="#081019"></label><label>背景色<input type="color" id="background-color" value="#18d27b"></label></div>
-          <label class="field-label">背景<select id="background-mode"><option value="transparent">透明</option><option value="green">纯绿抠像</option><option value="black">纯黑</option><option value="custom">自定义颜色</option></select></label>
-          <label class="range-row"><span>描边宽度</span><input type="range" id="outline-width" min="0" max="10" value="3"><output id="outline-value">3 px</output></label>
-          <label class="switch-row"><span>光标闪烁</span><input type="checkbox" id="cursor-blink" checked></label>
-          <label class="switch-row"><span>显示拼音</span><input type="checkbox" id="pinyin-toggle" checked></label>
-          <label class="switch-row"><span>显示声调</span><input type="checkbox" id="tone-toggle" checked></label>
-          <button class="secondary-btn align-start" id="reset-settings">恢复默认</button>
-        </section>
-
-        <section class="view panel form-stack" id="view-input" aria-labelledby="page-title">
-          <div class="section-title"><h2>本地离线语音输入</h2><p>sherpa-onnx · 普通话 / English</p></div>
-          <div class="inline-actions"><label class="field-label">麦克风<select id="microphone-device" disabled><option value="">系统默认麦克风</option></select></label><button class="secondary-btn" id="refresh-microphones" disabled>刷新设备</button></div>
-          <p class="field-help" id="microphone-hint" role="status"></p>
-          <div class="inline-actions"><span id="input-model-status" role="status"></span><button class="primary-btn" data-download-model>下载模型（134 MB）</button></div>
-          <progress id="input-model-progress" max="100" value="0" aria-label="模型下载进度" hidden></progress>
-          <p class="field-help">模型安装后可离线识别。切换麦克风请先停止识别。</p>
-          <button class="primary-btn recognition-btn align-start" id="input-recognition" disabled>开始识别</button>
-        </section>
-
-        <section class="view panel form-stack ai-settings" id="view-ai" aria-labelledby="page-title">
-          <div class="section-title"><h2>AI 字幕优化（可选）</h2><p>支持兼容 Chat Completions 的 API。</p></div>
-          <label class="field-label">API Key<input id="ai-api-key" type="password" autocomplete="off" placeholder="未设置时直接使用原文"></label>
-          <label class="field-label">API Base URL<input id="ai-base-url" type="url" placeholder="https://api.openai.com/v1"></label>
-          <label class="field-label">模型名称<input id="ai-model" type="text" placeholder="例如 gpt-4.1-nano"></label>
-          <div class="inline-actions"><button class="primary-btn" id="save-ai">保存 AI 设置</button><button class="secondary-btn" id="clear-ai-key">清除 Key</button><span id="ai-status" role="status">未设置，使用原文</span></div>
-          <p class="field-help">启用后只将每段已辨识文字发送到你设置的服务。</p>
-        </section>
-
-        <section class="view panel form-stack" id="view-presets" aria-labelledby="page-title">
-          <div class="section-title"><h2>场景预设</h2><p>选择后立即应用并保存</p></div>
-          <button class="preset-card" data-preset="gaming"><span class="preset-check" aria-hidden="true"></span><span><strong>游戏娱乐</strong><small>横排居中 · 绿幕 · 拼音</small></span></button>
-          <button class="preset-card" data-preset="voice"><span class="preset-check" aria-hidden="true"></span><span><strong>语音房</strong><small>横排靠左 · 绿幕 · 关闭拼音</small></span></button>
-          <button class="preset-card" data-preset="teaching"><span class="preset-check" aria-hidden="true"></span><span><strong>教学竖排</strong><small>竖排靠右 · 黑底 · 拼音</small></span></button>
-        </section>
-
-        <section class="view panel form-stack" id="view-diagnostics" aria-labelledby="page-title">
-          <div class="section-title"><h2>诊断与日志</h2><p>诊断导出不包含音频、字幕或 API Key</p></div>
-          <div class="status-row"><span>主程序</span><b id="version-label">TypeSub</b></div>
-          <div class="status-row"><span>字幕输出</span><b id="diagnostic-source">启动中</b></div>
-          <div class="status-row"><span>语音识别</span><b id="diagnostic-recognition">待机</b></div>
-          <div class="path-row"><span>配置目录</span><code id="data-path"></code><button class="secondary-btn" id="open-data">打开</button></div>
-          <div class="path-row"><span>日志文件</span><code id="log-path"></code><button class="secondary-btn" id="open-log-folder">打开</button></div>
-          <div class="inline-actions"><button class="primary-btn" id="export-diagnostics">导出诊断信息</button><label class="field-label">界面语言<select data-language-select><option value="zh-CN">中文</option><option value="en">English</option></select></label></div>
+        <section class="view settings-view" id="view-settings" aria-labelledby="page-title">
+          <button type="button" class="secondary-btn align-start" id="settings-back"><span aria-hidden="true">←</span>返回工作台</button>
+          <div class="panel language-row"><label class="field-label">界面语言<select data-language-select><option value="zh-CN">中文</option><option value="en">English</option></select></label></div>
+          <details class="setting-group" id="settings-input">
+            <summary>语音输入</summary>
+            <div class="setting-fields form-stack">
+              <div class="inline-actions"><label class="field-label">麦克风<select id="microphone-device" disabled><option value="">系统默认麦克风</option></select></label><button class="secondary-btn" id="refresh-microphones" disabled>刷新设备</button></div>
+              <p class="field-help" id="microphone-hint" role="status"></p>
+              <div class="inline-actions"><span id="input-model-status" role="status"></span><button class="primary-btn" data-download-model>下载模型（134 MB）</button></div>
+              <progress id="input-model-progress" max="100" value="0" aria-label="模型下载进度" hidden></progress>
+              <p class="field-help">模型安装后可离线识别。切换麦克风请先停止识别。</p>
+              <button class="primary-btn recognition-btn align-start" id="input-recognition" disabled>开始识别</button>
+            </div>
+          </details>
+          <details class="setting-group ai-settings" id="settings-ai">
+            <summary>AI 优化</summary>
+            <div class="setting-fields form-stack">
+              <label class="field-label">服务商<select id="ai-provider"></select></label>
+              <label class="field-label">API Base URL<input id="ai-base-url" type="url" placeholder="https://example.com/v1"></label>
+              <label class="field-label" id="ai-preset-field">模型预设<select id="ai-model-preset"></select></label>
+              <label class="field-label" id="ai-model-field">模型名称<input id="ai-model" type="text" spellcheck="false"></label>
+              <label class="field-label">API Key<input id="ai-api-key" type="password" autocomplete="off" placeholder="未设置时直接使用原文"></label>
+              <div class="inline-actions"><button class="primary-btn" id="save-ai">保存 AI 设置</button><button class="secondary-btn" id="clear-ai-key">清除 Key</button><span id="ai-status" role="status">未设置，使用原文</span></div>
+              <p class="field-help">启用后只将每段已辨识文字发送到你设置的服务。</p>
+            </div>
+          </details>
+          <details class="setting-group" id="settings-appearance">
+            <summary>字幕外观</summary>
+            <div class="setting-fields form-stack">
+              <div class="segmented-row"><span>排版方向</span><div class="segmented" id="orientation-switch"><button data-value="horizontal">横排</button><button data-value="vertical">竖排</button></div></div>
+              <div class="segmented-row"><span>对齐</span><div class="segmented"><button class="layout-choice" data-direction="left">左起</button><button class="layout-choice" data-direction="center">居中</button><button class="layout-choice" data-direction="right">右起</button></div></div>
+              <label class="field-label" id="vertical-position">纵向锚点<select id="vertical-anchor"><option value="top">顶部</option><option value="center">居中</option><option value="bottom">底部</option></select></label>
+              <label class="field-label">折行策略<select id="center-mode"><option value="block">整块居中</option><option value="line">逐行居中</option></select></label>
+              <label class="range-row"><span>字号</span><input type="range" id="font-size" value="64" min="24" max="200"><output id="font-size-value">64 pt</output></label>
+              <label class="range-row"><span>拼音字号比例</span><input type="range" id="pinyin-size" min="35" max="75" value="55"><output id="pinyin-size-value">55%</output></label>
+              <label class="field-label">字体<input id="font-family" type="text" placeholder="PingFang SC" list="caption-fonts" maxlength="80"><datalist id="caption-fonts"><option value="PingFang SC"><option value="Microsoft YaHei UI"><option value="Source Han Sans SC"><option value="SimHei"></datalist></label>
+              <div class="color-row"><label>文字颜色<input type="color" id="text-color" value="#ffffff"></label><label>描边颜色<input type="color" id="outline-color" value="#081019"></label><label>背景色<input type="color" id="background-color" value="#18d27b"></label></div>
+              <label class="field-label">背景<select id="background-mode"><option value="transparent">透明</option><option value="green">纯绿抠像</option><option value="black">纯黑</option><option value="custom">自定义颜色</option></select></label>
+              <label class="range-row"><span>描边宽度</span><input type="range" id="outline-width" min="0" max="10" value="3"><output id="outline-value">3 px</output></label>
+              <label class="switch-row"><span>光标闪烁</span><input type="checkbox" id="cursor-blink" checked></label>
+              <label class="switch-row"><span>显示拼音</span><input type="checkbox" id="pinyin-toggle" checked></label>
+              <label class="switch-row"><span>显示声调</span><input type="checkbox" id="tone-toggle" checked></label>
+              <label class="range-row"><span>逐字间隔</span><input type="range" id="caption-interval" min="20" max="200" value="45"><output id="caption-interval-value">45 ms</output></label>
+              <button class="secondary-btn align-start" id="reset-settings">恢复默认</button>
+            </div>
+          </details>
+          <details class="setting-group" id="settings-presets">
+            <summary>场景预设</summary>
+            <div class="setting-fields form-stack">
+              <button class="preset-card" data-preset="gaming"><span class="preset-check" aria-hidden="true"></span><span><strong>游戏娱乐</strong><small>横排居中 · 绿幕 · 拼音</small></span></button>
+              <button class="preset-card" data-preset="voice"><span class="preset-check" aria-hidden="true"></span><span><strong>语音房</strong><small>横排靠左 · 绿幕 · 关闭拼音</small></span></button>
+              <button class="preset-card" data-preset="teaching"><span class="preset-check" aria-hidden="true"></span><span><strong>教学竖排</strong><small>竖排靠右 · 黑底 · 拼音</small></span></button>
+            </div>
+          </details>
+          <details class="setting-group" id="settings-diagnostics">
+            <summary>诊断与日志</summary>
+            <div class="setting-fields form-stack">
+              <p class="field-help">诊断导出不包含音频、字幕或 API Key</p>
+              <div class="status-row"><span>主程序</span><b id="version-label">TypeSub</b></div>
+              <div class="status-row"><span>字幕输出</span><b id="diagnostic-source">启动中</b></div>
+              <div class="status-row"><span>语音识别</span><b id="diagnostic-recognition">待机</b></div>
+              <div class="path-row"><span>配置目录</span><code id="data-path"></code><button class="secondary-btn" id="open-data">打开</button></div>
+              <div class="path-row"><span>日志文件</span><code id="log-path"></code><button class="secondary-btn" id="open-log-folder">打开</button></div>
+              <div class="inline-actions"><button class="primary-btn" id="export-diagnostics">导出诊断信息</button></div>
+            </div>
+          </details>
         </section>
       </div>
     </main>
   </div>
   <div class="toast-stack" id="toast-stack" role="status"></div>
-  <script src="./native-host.js"></script>
   <script src="./i18n.js"></script>
   <script src="./app.js"></script>
 </body>

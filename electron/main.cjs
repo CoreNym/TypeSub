@@ -1,28 +1,19 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, shell, Tray, Menu, nativeImage, screen, utilityProcess } = require('electron');
 
-if (process.platform === 'win32') {
-  app.whenReady().then(() => {
-    dialog.showErrorBox('TypeSub', app.isPackaged
-      ? 'Install the WinUI version of TypeSub for Windows.'
-      : 'Run npm start to build and launch TypeSub for Windows.');
-    app.exit(1);
-  });
-  return;
-}
-
 const path = require('path');
 const { pathToFileURL } = require('node:url');
 const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { createOverlayServer, startConfiguredOverlay } = require('./overlay-server.cjs');
-const { completionUrl } = require('./ai-caption.cjs');
+const { providers, readAiSettings, profileFor, updateAiSettings } = require('./ai-settings.cjs');
 const { createCaptionPipeline } = require('./caption-pipeline.cjs');
 const { createSpeechModel } = require('./speech-model.cjs');
 
 const dataDir = path.join(app.getPath('appData'), 'TypeSub');
 const configPath = path.join(dataDir, 'config.json');
 const logPath = path.join(dataDir, 'typesub.log');
+const appIcon = path.join(__dirname, '..', 'LOGO.png');
 const studioPath = path.join(__dirname, '..', 'src', 'index.html');
 const studioUrl = pathToFileURL(studioPath).href;
 let mainWindow;
@@ -35,6 +26,7 @@ let captionVisible = true;
 const speechModel = createSpeechModel(path.join(dataDir, 'models'), (url, options) => net.fetch(url, options));
 const captions = createCaptionPipeline({
   command: engineCommand,
+  onTranscriptChange: change => mainWindow?.webContents.send('transcript-change', change),
   aiConfig: getAiConfig,
   onAiError: (error) => log(`AI caption fallback: ${error.message}`, 'WARN')
 });
@@ -66,8 +58,7 @@ function log(message, level = 'INFO') {
   fs.appendFileSync(logPath, line, 'utf8');
 }
 
-function getAiConfig() {
-  const ai = readConfig().ai || {};
+function getAiConfig(ai = profileFor(readAiSettings(readConfig().ai))) {
   try {
     const apiKey = ai.encryptedKey ? safeStorage.decryptString(Buffer.from(ai.encryptedKey, 'base64')) : ai.apiKey;
     return { ...ai, apiKey };
@@ -77,9 +68,21 @@ function getAiConfig() {
 }
 
 function migrateAiKey(config) {
-  if (!config.ai?.apiKey || !safeStorage.isEncryptionAvailable()) return;
-  config.ai.encryptedKey = safeStorage.encryptString(config.ai.apiKey).toString('base64');
-  delete config.ai.apiKey;
+  if (!config.ai || !safeStorage.isEncryptionAvailable()) return;
+  for (const profile of Object.values(config.ai.profiles || { legacy: config.ai })) {
+    if (!profile.apiKey) continue;
+    profile.encryptedKey = safeStorage.encryptString(profile.apiKey).toString('base64');
+    delete profile.apiKey;
+  }
+}
+
+function publicAiSettings(settings) {
+  const profiles = {};
+  for (const [id, preset] of Object.entries(providers)) {
+    const { baseUrl, model, apiKey } = getAiConfig(profileFor(settings, id));
+    profiles[id] = { name: preset.name, models: preset.models, baseUrl, model, hasKey: Boolean(apiKey) };
+  }
+  return { ...profiles[settings.provider], provider: settings.provider, profiles };
 }
 
 function speechStatus(status, data = {}) {
@@ -106,13 +109,17 @@ async function startRecognition(sampleRate) {
   if (recognition) return { ok: false, message: '语音识别已在运行。' };
   let nativeDir;
   try {
-    nativeDir = path.dirname(require.resolve(`sherpa-onnx-${process.platform}-${process.arch}/package.json`))
+    const platform = process.platform === 'win32' ? 'win' : process.platform;
+    nativeDir = path.dirname(require.resolve(`sherpa-onnx-${platform}-${process.arch}/package.json`))
       .replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
   } catch {
     return { ok: false, message: '当前安装包不包含此系统架构的语音引擎。' };
   }
   const env = { ...process.env };
-  const libraryPath = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
+  // Windows environment keys are case-insensitive and often arrive as "Path".
+  const libraryPath = process.platform === 'win32'
+    ? Object.keys(env).find(key => key.toUpperCase() === 'PATH') || 'PATH'
+    : process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
   env[libraryPath] = [nativeDir, env[libraryPath]].filter(Boolean).join(path.delimiter);
   const child = utilityProcess.fork(path.join(__dirname, 'speech-worker.cjs'), [modelDirectory], {
     env, serviceName: 'TypeSub Speech Recognition', stdio: 'pipe'
@@ -131,12 +138,13 @@ async function startRecognition(sampleRate) {
     } else if (event.type === 'drain') {
       session.pending--;
     } else if (event.type === 'partial' || event.type === 'final') {
-      const final = event.type === 'final';
-      captions.submit(event.text, { revise: session.hasPartial, optimize: final });
-      session.hasPartial = !final;
+      captions.submitSpeech(event, session.hasPartial);
+      session.hasPartial = event.type !== 'final';
+      session.lastPartial = session.hasPartial ? event : undefined;
     } else if (event.type === 'rejected' && session.hasPartial) {
       captions.clear();
       session.hasPartial = false;
+      session.lastPartial = undefined;
     }
   });
   child.once('exit', (code) => {
@@ -155,7 +163,7 @@ async function startRecognition(sampleRate) {
 }
 
 function engineBinaryPath() {
-  const binary = 'typesub-engine';
+  const binary = process.platform === 'win32' ? 'typesub-engine.exe' : 'typesub-engine';
   const candidates = [
     path.join(process.resourcesPath || '', binary),
     path.join(__dirname, '..', 'rust', 'target', 'release', binary),
@@ -240,6 +248,7 @@ async function createWindow() {
     titleBarStyle: 'hidden',
     titleBarOverlay: process.platform === 'darwin' ? false : { color: '#f5f5f5', height: 32 },
     title: 'TypeSub',
+    icon: appIcon,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -279,9 +288,7 @@ function openStudio() {
 }
 
 function createTray() {
-  const icon = nativeImage.createFromDataURL(
-    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
-  );
+  const icon = nativeImage.createFromPath(appIcon).resize({ width: 20, height: 20 });
   tray = new Tray(icon);
   updateTrayMenu();
   tray.on('double-click', openStudio);
@@ -312,9 +319,14 @@ async function retryOverlay() {
 }
 
 async function start() {
+  if (process.platform === 'win32') app.setAppUserModelId('com.topovire.typesub');
   ensureDirs();
   const config = readConfig();
   if (!/^[a-f\d]{48}$/.test(config.overlayToken || '')) config.overlayToken = crypto.randomBytes(24).toString('hex');
+  // The native Windows client stored microphone indices, while Chromium uses opaque IDs.
+  if (process.platform === 'win32' && /^-?\d+$/.test(config.settings?.microphoneId ?? '')) {
+    config.settings.microphoneId = '';
+  }
   try { migrateAiKey(config); } catch { log('Unable to migrate AI API key to OS storage', 'WARN'); }
   writeConfig(config);
   overlay = createOverlayServer({ token: config.overlayToken, port: config.overlayPort });
@@ -325,7 +337,7 @@ async function start() {
   try { createTray(); } catch (error) { log(`System tray unavailable: ${error.message}`, 'WARN'); }
 }
 
-if (process.platform === 'linux' && !app.requestSingleInstanceLock()) {
+if (!app.requestSingleInstanceLock()) {
   app.exit(0);
 } else {
   app.on('second-instance', () => {
@@ -355,10 +367,7 @@ app.on('before-quit', (event) => {
 
 async function runtimeInfo() {
   const config = readConfig();
-  const ai = getAiConfig();
   return {
-    elevated: process.getuid?.() === 0,
-    isWindows: false,
     version: app.getVersion(),
     firstRun: !config.onboarded,
     dataDir,
@@ -367,7 +376,7 @@ async function runtimeInfo() {
     config: {
       language: config.language || (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en'),
       settings: config.settings || {},
-      ai: { baseUrl: ai.baseUrl || '', model: ai.model || '', hasKey: Boolean(ai.apiKey) }
+      ai: publicAiSettings(readAiSettings(config.ai))
     },
     speechModel: await speechModel.status()
   };
@@ -400,11 +409,20 @@ function sendSpeechAudio(id, samples) {
     speechStatus('error', { message: '本地识别无法跟上当前音频，请关闭占用 CPU 的程序后重新开始。' });
     return;
   }
+  if (!session.audioStarted) {
+    captions.startTranscript();
+    session.audioStarted = true;
+  }
   session.pending++;
   session.child.postMessage({ samples, sampleRate: session.sampleRate });
 }
 function stopSpeech(id) {
-  if (id === undefined || recognition?.id === id) stopRecognition();
+  if (id === undefined || recognition?.id === id) {
+    if (recognition?.lastPartial) {
+      captions.recordCue(recognition.lastPartial);
+    }
+    stopRecognition();
+  }
   return { ok: true };
 }
 
@@ -427,33 +445,27 @@ function saveLanguage(language) {
 
 function saveAiConfig(next) {
   const config = readConfig();
-  const baseUrl = String(next.baseUrl ?? config.ai?.baseUrl ?? '').trim();
-  const model = String(next.model ?? config.ai?.model ?? '').trim();
-  const key = next.apiKey === undefined ? undefined : String(next.apiKey).trim();
   try {
-    if (next.baseUrl !== undefined && baseUrl) completionUrl(baseUrl);
-    if (key && !safeStorage.isEncryptionAvailable()) throw new Error('系统加密存储不可用，无法保存 API Key。');
-    config.ai = { ...config.ai, baseUrl, model };
-    if (key !== undefined) {
-      delete config.ai.apiKey;
-      if (key) config.ai.encryptedKey = safeStorage.encryptString(key).toString('base64');
-      else delete config.ai.encryptedKey;
-    }
+    config.ai = updateAiSettings(readAiSettings(config.ai), next, safeStorage);
     writeConfig(config);
     captions.cancelCorrection();
-    return { ok: true, hasKey: Boolean(getAiConfig().apiKey), model };
+    return { ok: true, ...publicAiSettings(config.ai) };
   } catch (error) {
     return { ok: false, message: error.message };
   }
 }
 
-function submitCaption({ text, revise = false, optimize = false, clear = false }) {
+function submitCaption({ text, revise = false, optimize = false, clear = false, startTest = false }) {
   if (clear) {
     captions.clear();
-    if (recognition) recognition.hasPartial = false;
+    if (recognition) {
+      recognition.hasPartial = false;
+      recognition.lastPartial = undefined;
+    }
     return { ok: true };
   }
   stopRecognition({ clear: false });
+  if (startTest) captions.startTranscript();
   return { ok: captions.submit(String(text || ''), { revise, optimize }) };
 }
 
@@ -482,11 +494,27 @@ ipcMain.handle('set-language', (_event, language) => saveLanguage(language));
 ipcMain.handle('set-ai-config', (_event, next) => saveAiConfig(next));
 ipcMain.handle('submit-caption', (_event, value) => submitCaption(value));
 ipcMain.handle('set-caption-visible', (_event, visible) => setCaptionVisible(visible));
-ipcMain.handle('copy-text', ({ sender, senderFrame }, text) => {
+function requireStudio({ sender, senderFrame }) {
   if (sender !== mainWindow?.webContents || senderFrame !== sender.mainFrame || senderFrame?.url !== studioUrl) {
-    throw new Error('Clipboard access is only available in the TypeSub studio.');
+    throw new Error('This action is only available in the TypeSub studio.');
   }
+}
+ipcMain.handle('get-transcript', event => {
+  requireStudio(event);
+  return captions.getTranscript();
+});
+ipcMain.handle('export-srt', async (event, content) => {
+  requireStudio(event);
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+    defaultPath: `TypeSub-${new Date().toISOString().slice(0, 10)}.srt`,
+    filters: [{ name: 'SubRip', extensions: ['srt'] }]
+  });
+  if (canceled || !filePath) return false;
+  await fs.promises.writeFile(filePath, content, 'utf8');
+  return true;
+});
+ipcMain.handle('copy-text', (event, text) => {
+  requireStudio(event);
   return clipboard.writeText(text);
 });
 ipcMain.handle('open-path', (_event, target) => openPath(target));
-ipcMain.handle('request-admin', () => ({ ok: false, message: '管理员提权只支持 Windows' }));

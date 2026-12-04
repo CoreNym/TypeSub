@@ -95,9 +95,9 @@ function setSettings(next) {
 
 function bindControlsFromState() {
   const s = state.settings;
-  $('pinyin-toggle').checked = $('studio-pinyin').checked = s.pinyin;
-  $('tone-toggle').checked = $('studio-tone').checked = s.tone;
-  $('tone-toggle').disabled = $('studio-tone').disabled = !s.pinyin;
+  $('pinyin-toggle').checked = s.pinyin;
+  $('tone-toggle').checked = s.tone;
+  $('tone-toggle').disabled = !s.pinyin;
   renderRange('pinyin-size', 'pinyin-size-value', s.pinyinSize, '%');
   $('vertical-anchor').value = s.verticalAnchor; $('center-mode').value = s.centerMode;
   $('font-family').value = s.fontFamily;
@@ -106,7 +106,7 @@ function bindControlsFromState() {
   $('background-mode').value = s.backgroundMode; $('text-color').value = s.textColor;
   $('outline-color').value = s.outlineColor; $('background-color').value = s.backgroundColor;
   renderRange('outline-width', 'outline-value', s.outlineWidth, ' px');
-  renderRange('studio-interval', 'studio-interval-value', s.minInterval, ' ms');
+  renderRange('caption-interval', 'caption-interval-value', s.minInterval, ' ms');
   $('cursor-blink').checked = s.cursorBlink;
   renderMicrophoneOptions();
   qa('#orientation-switch button').forEach((button) => button.classList.toggle('selected', button.dataset.value === s.orientation));
@@ -150,10 +150,8 @@ function renderMicrophoneOptions() {
 
 async function scanMicrophones() {
   const scan = ++microphoneScan;
-  const microphones = window.typeSub.listMicrophones
-    ? await window.typeSub.listMicrophones()
-    : (await navigator.mediaDevices.enumerateDevices()).filter((device) =>
-      device.kind === 'audioinput' && device.deviceId && device.deviceId !== 'default');
+  const microphones = (await navigator.mediaDevices.enumerateDevices()).filter((device) =>
+    device.kind === 'audioinput' && device.deviceId && device.deviceId !== 'default');
   if (scan === microphoneScan) {
     state.microphones = microphones;
     renderMicrophoneOptions();
@@ -187,7 +185,7 @@ async function refreshMicrophones() {
   let stream;
   try {
     const devices = await scanMicrophones();
-    if (!window.typeSub.listMicrophones && !devices.some((device) => device.label)) {
+    if (!devices.some((device) => device.label)) {
       // Read device names while the application has an active microphone track.
       stream = await openMicrophone('');
       await scanMicrophones();
@@ -209,8 +207,8 @@ function showView(name) {
     else button.removeAttribute('aria-current');
   });
   qa('.view').forEach((view) => view.classList.toggle('active', view.id === `view-${name}`));
-  $('page-title').textContent = ({ studio: '工作台', appearance: '外观', input: '输入', ai: 'AI 优化', presets: '预设', diagnostics: '诊断' })[name];
-  $('page-subtitle').textContent = name === 'studio' ? '管理实时识别与字幕输出' : '调整 TypeSub 的字幕偏好';
+  $('page-title').textContent = { studio: '工作台', history: '字幕历史', settings: '设置' }[name];
+  $('page-subtitle').hidden = name !== 'studio';
   q('.main-content').scrollTop = 0;
 }
 
@@ -283,8 +281,8 @@ function updateRecognitionControls() {
 
 function setRecognition(status, label, detail) {
   state.recognition = status;
-  $('side-status').textContent = $('diagnostic-recognition').textContent = label;
-  $('side-status').title = detail;
+  $('header-status').textContent = $('diagnostic-recognition').textContent = label;
+  $('header-status').title = detail;
   updateRecognitionControls();
   renderMicrophoneOptions();
   if (status !== 'listening') {
@@ -298,7 +296,7 @@ function demoText() {
   const text = t('欢迎来到 TypeSub，字幕正在逐个出现。');
   $('test-caption').value = text;
   setRecognition('demo', '示例字幕', '正在播放示例');
-  window.typeSub.submitCaption(text).catch((error) => showToast(error.message, 'error'));
+  window.typeSub.submitCaption(text, { startTest: true }).catch((error) => showToast(error.message, 'error'));
 }
 
 function manualCaption(replay = false) {
@@ -372,22 +370,12 @@ async function toggleRecognition() {
     return;
   }
   if (!state.speechModel?.installed) {
-    showView('input');
-    $('view-input [data-download-model]').focus();
+    showView('settings');
+    $('settings-input').open = true;
+    q('#settings-input [data-download-model]').focus();
     return;
   }
   setRecognition('starting', '正在启动', '正在打开麦克风');
-  if (window.typeSub.startNativeRecognition) {
-    try {
-      const result = await window.typeSub.startNativeRecognition(state.settings.microphoneId);
-      if (!result.ok) throw new Error(result.message);
-      setRecognition('listening', '监听中', '等待语音');
-    } catch (error) {
-      setRecognition('idle', '待机', '等待识别');
-      showToast(microphoneError(error), 'error');
-    }
-    return;
-  }
   const active = {};
   microphone = active;
   try {
@@ -452,7 +440,98 @@ function applyPreset(name) {
   setSettings({ ...presets[name], preset: name });
 }
 
+function srtTimestamp(ms) {
+  const pad = (value, width = 2) => String(value).padStart(width, '0');
+  const hours = Math.floor(ms / 3600000);
+  const minutes = Math.floor(ms / 60000) % 60;
+  const seconds = Math.floor(ms / 1000) % 60;
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)},${pad(ms % 1000, 3)}`;
+}
+
+function historyRow(cue) {
+  const row = document.createElement('li');
+  const timestamp = document.createElement('small');
+  timestamp.textContent = srtTimestamp(cue.startMs).slice(0, -4);
+  const caption = document.createElement('span');
+  caption.textContent = cue.text;
+  row.append(timestamp, caption);
+  return row;
+}
+
+async function connectHistory() {
+  const list = $('history-list');
+  let pending = [];
+  function apply(change) {
+    if (change.reset) list.replaceChildren();
+    else {
+      const row = historyRow(change.cue);
+      const existing = list.children[change.index];
+      if (existing) existing.replaceWith(row);
+      else list.append(row);
+    }
+    $('history-empty').hidden = Boolean(list.childElementCount);
+  }
+  window.typeSub.onTranscriptChange(change => {
+    if (pending) pending.push(change);
+    else apply(change);
+  });
+  try {
+    const cues = await window.typeSub.getTranscript();
+    list.replaceChildren(...cues.map(historyRow));
+    $('history-empty').hidden = Boolean(cues.length);
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+  pending.forEach(apply);
+  pending = null;
+}
+
+function formatSrt(cues) {
+  return cues.map(({ startMs, endMs, text }, index) => {
+    const line = text.replace(/[\r\n]+/g, ' ').trim();
+    return `${index + 1}\r\n${srtTimestamp(startMs)} --> ${srtTimestamp(endMs)}\r\n${line}\r\n\r\n`;
+  }).join('');
+}
+
+async function exportSessionSrt() {
+  const button = $('export-srt');
+  button.disabled = true;
+  try {
+    const cues = await window.typeSub.getTranscript();
+    if (!cues.length) {
+      showToast('本轮还没有已断句的字幕');
+      return;
+    }
+    if (await window.typeSub.exportSrt(formatSrt(cues))) showToast('SRT 字幕已导出');
+  } catch (error) {
+    showToast(error.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderAiProvider() {
+  const ai = state.runtime.config.ai;
+  const provider = $('ai-provider').value;
+  const profile = ai.profiles[provider];
+  const modelPreset = $('ai-model-preset');
+  modelPreset.replaceChildren(...profile.models.map(model => new Option(model, model)), new Option('自定义模型', ''));
+  modelPreset.value = profile.models.includes(profile.model) ? profile.model : '';
+  $('ai-preset-field').hidden = !profile.models.length;
+  $('ai-model-field').hidden = Boolean(modelPreset.value);
+  $('ai-model').value = modelPreset.value ? '' : profile.model;
+  $('ai-base-url').value = profile.baseUrl;
+  $('ai-base-url').readOnly = provider !== 'custom';
+  $('ai-api-key').value = '';
+  $('ai-api-key').placeholder = profile.hasKey ? '已保存；留空保持不变' : '未设置时直接使用原文';
+  $('clear-ai-key').disabled = !profile.hasKey;
+  $('ai-status').textContent = provider !== ai.provider ? '保存后切换服务商' :
+    profile.hasKey && profile.model ? '已启用' : '未设置，使用原文';
+}
+
 function wireEvents() {
+  connectHistory();
+  $('export-srt').addEventListener('click', exportSessionSrt);
   qa('[data-language-select]').forEach((select) => select.addEventListener('change', async (event) => {
     setLanguage(event.target.value);
     await window.typeSub.saveLanguage(event.target.value);
@@ -477,23 +556,34 @@ function wireEvents() {
     }
   });
   const saveAi = async (clearKey) => {
-    const result = await window.typeSub.saveAiConfig(clearKey ? { apiKey: '' } : {
+    const provider = $('ai-provider').value;
+    if (!provider) return;
+    const result = await window.typeSub.saveAiConfig(clearKey ? { provider, apiKey: '' } : {
+      provider,
       apiKey: $('ai-api-key').value || undefined,
       baseUrl: $('ai-base-url').value,
-      model: $('ai-model').value
+      model: $('ai-model-preset').value || $('ai-model').value
     });
     if (!result.ok) {
       showToast(result.message, 'error');
       return;
     }
-    $('ai-api-key').value = '';
-    $('ai-api-key').placeholder = result.hasKey ? '已保存；留空保持不变' : '未设置时直接使用原文';
-    $('ai-status').textContent = result.hasKey && result.model ? '已启用' : '未设置，使用原文';
+    state.runtime.config.ai = result;
+    renderAiProvider();
     showToast(clearKey ? 'API Key 已清除' : 'AI 设置已保存');
   };
+  $('ai-provider').addEventListener('change', renderAiProvider);
+  $('ai-model-preset').addEventListener('change', () => {
+    $('ai-model-field').hidden = Boolean($('ai-model-preset').value);
+    if (!$('ai-model-field').hidden) $('ai-model').focus();
+  });
   $('save-ai').addEventListener('click', () => saveAi(false));
   $('clear-ai-key').addEventListener('click', () => saveAi(true));
   qa('.nav-item').forEach((button) => button.addEventListener('click', () => showView(button.dataset.view)));
+  $('settings-back').addEventListener('click', () => {
+    showView('studio');
+    q('[data-view="settings"]').focus();
+  });
   $('microphone-device').addEventListener('change', (event) => setSettings({ microphoneId: event.target.value }));
   $('refresh-microphones').addEventListener('click', refreshMicrophones);
   navigator.mediaDevices?.addEventListener('devicechange', () => scanMicrophones().catch(() => {}));
@@ -521,8 +611,8 @@ function wireEvents() {
     }
   });
   $('reset-settings').addEventListener('click', () => { setSettings(DEFAULT_SETTINGS); showToast('已恢复默认参数'); });
-  for (const id of ['pinyin-toggle', 'studio-pinyin']) $(id).addEventListener('change', (e) => setSettings({ pinyin: e.target.checked }));
-  for (const id of ['tone-toggle', 'studio-tone']) $(id).addEventListener('change', (e) => setSettings({ tone: e.target.checked }));
+  $('pinyin-toggle').addEventListener('change', (e) => setSettings({ pinyin: e.target.checked }));
+  $('tone-toggle').addEventListener('change', (e) => setSettings({ tone: e.target.checked }));
   $('pinyin-size').addEventListener('input', (e) => setSettings({ pinyinSize: +e.target.value }));
   $('vertical-anchor').addEventListener('change', (e) => setSettings({ verticalAnchor: e.target.value }));
   $('center-mode').addEventListener('change', (e) => setSettings({ centerMode: e.target.value }));
@@ -533,7 +623,7 @@ function wireEvents() {
   $('outline-color').addEventListener('input', (e) => setSettings({ outlineColor: e.target.value }));
   $('background-color').addEventListener('input', (e) => setSettings({ backgroundColor: e.target.value }));
   $('outline-width').addEventListener('input', (e) => setSettings({ outlineWidth: +e.target.value }));
-  $('studio-interval').addEventListener('input', (e) => setSettings({ minInterval: +e.target.value }));
+  $('caption-interval').addEventListener('input', (e) => setSettings({ minInterval: +e.target.value }));
   $('cursor-blink').addEventListener('change', (e) => setSettings({ cursorBlink: e.target.checked }));
   qa('#orientation-switch button').forEach((button) => button.addEventListener('click', () => setSettings({ orientation: button.dataset.value })));
   qa('.layout-choice').forEach((button) => button.addEventListener('click', () => setSettings({ direction: button.dataset.direction })));
@@ -546,44 +636,26 @@ function wireEvents() {
       generatedAt: new Date().toISOString(),
       app: 'TypeSub',
       version: state.runtime?.version,
-      runtime: state.runtime ? { elevated: state.runtime.elevated, dataDir: state.runtime.dataDir } : {},
+      runtime: state.runtime ? { dataDir: state.runtime.dataDir } : {},
       speechModel: state.speechModel,
       settings: { ...state.settings, microphoneId: undefined },
       privacy: t('此诊断信息不包含音频和字幕内容')
     };
     try {
-      if (window.typeSub.exportDiagnostics) {
-        if (!await window.typeSub.exportDiagnostics(report)) return;
-      } else {
-        const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `typesub-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
-        link.click();
-        URL.revokeObjectURL(url);
-      }
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `typesub-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
       showToast('诊断信息已导出');
     } catch (error) {
       showToast(error.message, 'error');
     }
   });
   window.typeSub.onSpeech((event) => {
-    if (event.type === 'overlay') renderOverlayStatus(event.overlay);
-    else if (event.type === 'visibility') setCanvasVisibility(event.visible);
-    else if (event.type === 'level') {
-      if (state.recognition === 'listening') renderMicrophoneLevel(event.value);
-    } else if (event.type === 'model') {
-      state.speechModel = event.model;
-      renderSpeechModel();
-    } else if (event.type === 'native-state') {
-      const labels = { listening: '监听中', starting: '正在启动', idle: '待机' };
-      if (event.recognition !== state.recognition && (event.recognition !== 'idle' || ['listening', 'starting', 'stopping'].includes(state.recognition))) {
-        setRecognition(event.recognition, labels[event.recognition], event.message);
-      }
-    } else if (event.type === 'feedback') {
-      if (!['starting', 'stopping'].includes(state.recognition)) showToast(event.message, 'error');
-    } else if (event.type === 'download' && state.speechModel) {
+    if (event.type === 'download' && state.speechModel) {
       state.speechModel.progress = event.progress;
       renderSpeechModel();
     } else if (event.type === 'status' && event.status === 'listening' && microphone && state.recognition === 'starting') {
@@ -600,11 +672,6 @@ function wireEvents() {
     if (action === 'toggleCanvas') $('toggle-canvas').click();
     if (action === 'toggleRecognition') toggleRecognition();
     if (action === 'clear') clearCaption();
-  });
-  window.typeSub.onElevationResult((result) => {
-    if (!result.ok) {
-      showToast(result.message || '管理员权限请求未完成', 'error');
-    }
   });
 }
 
@@ -624,17 +691,15 @@ async function bootstrap() {
   state.settings = { ...DEFAULT_SETTINGS, ...(runtime.config?.settings || {}) };
   renderOverlayStatus(runtime);
   $('version-label').textContent = `TypeSub v${runtime.version}`;
-  $('ai-base-url').value = runtime.config?.ai?.baseUrl || '';
-  $('ai-model').value = runtime.config?.ai?.model || '';
-  $('ai-api-key').placeholder = runtime.config?.ai?.hasKey ? '已保存；留空保持不变' : '未设置时直接使用原文';
-  $('ai-status').textContent = runtime.config?.ai?.hasKey && runtime.config?.ai?.model ? '已启用' : '未设置，使用原文';
+  const ai = runtime.config.ai;
+  $('ai-provider').replaceChildren(...Object.entries(ai.profiles).map(([id, profile]) => new Option(profile.name, id)));
+  $('ai-provider').value = ai.provider;
+  renderAiProvider();
   bindControlsFromState(); renderCaption();
   state.speechModel = runtime.speechModel;
   renderSpeechModel();
-  const recognition = runtime.recognition || 'idle';
-  setRecognition(recognition, { listening: '监听中', starting: '正在启动', idle: '待机' }[recognition], '等待识别');
-  setCanvasVisibility(runtime.captionVisible !== false);
-  renderEngineFrame(runtime.initialFrame);
+  setRecognition('idle', '待机', '等待识别');
+  setCanvasVisibility(true);
   scanMicrophones().catch(() => {});
   $('data-path').textContent = runtime.dataDir; $('log-path').textContent = runtime.logPath;
 }
