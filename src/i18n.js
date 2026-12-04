@@ -10,6 +10,10 @@ const ENGLISH = {
 
   '实时字幕工作台': 'Live caption studio',
   '工作台': 'Studio',
+  '返回工作台': 'Back to Studio',
+  'TypeSub 工作台': 'TypeSub Studio',
+  '设置': 'Settings',
+  '语音输入': 'Speech input',
   '外观': 'Appearance',
   '导出 SRT 字幕': 'Export SRT subtitles',
   '可随时导出本轮已断句的字幕。开始下一轮识别前，请先保存。': 'Export completed captions at any time. Save before starting another session.',

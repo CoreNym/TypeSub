@@ -17,7 +17,7 @@ English | [Chinese](README.zh-CN.md)
 ![Migration](https://img.shields.io/badge/Rust%20migration-in%20progress-yellow)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-TypeSub recognizes speech from your microphone and displays live captions one character at a time in an OBS Browser Source. Windows, Linux and macOS share an Electron studio and Rust caption engine. macOS also has a native SwiftUI client that uses the same studio interface.
+TypeSub recognizes speech from your microphone and displays live captions one character at a time in an OBS Browser Source. Windows, Linux and macOS share an Electron studio and Rust caption engine.
 
 Choose English or Chinese under **Diagnostics → Interface language**. TypeSub remembers your choice.
 
@@ -48,22 +48,7 @@ To use the AppImage, make it executable with `chmod +x` and launch it as a regul
 
 On Windows x64, run `npm run dist:windows` to create the Electron NSIS installer at `release/TypeSub-Setup-<version>-x64.exe`. Use `npm run pack` for an unpacked app. When moving from the 0.1.2 native Windows installer, quit and uninstall that app first. Keep your `%APPDATA%\TypeSub` folder to reuse your settings, OBS URL and downloaded models. If you used AI correction, re-enter your API key in the studio.
 
-### Optional native macOS client (Xcode)
-
-The macOS frontend is a native SwiftUI app in `typesub_macos/`. It uses the sherpa-onnx Swift package for local speech recognition and does not use Siri or Apple Speech. An installer is not currently provided; build and run it with Xcode:
-
-1. Install Xcode and open `typesub_macos/typesub_macos.xcodeproj`.
-2. In Xcode, choose **File → Packages → Resolve Package Versions** and wait for `sherpa-onnx` and `onnxruntime-libs` to finish resolving. The first resolution requires network access.
-3. Select the `typesub_macos` scheme and **My Mac**, then choose **Product → Run**. Alternatively, from the repository root:
-
-   ```sh
-   xcodebuild -resolvePackageDependencies -project typesub_macos/typesub_macos.xcodeproj -scheme typesub_macos
-   xcodebuild -project typesub_macos/typesub_macos.xcodeproj -scheme typesub_macos -configuration Debug -sdk macosx build
-   ```
-
-When the app opens, it automatically starts its local OBS overlay output service inside the app and displays the generated URL in the interface. There is no separate backend process for users to launch. To begin transcription, open **Input**, download the approximately 134 MB speech model on first use, allow microphone access when macOS asks, then click **Start recognition**. The model runs locally after installation. Copy the OBS URL into an OBS **Browser** source.
-
-If Xcode reports **Missing package product 'sherpa-onnx'**, resolve package versions again and check that GitHub is reachable; then build again. If package resolution fails with a cache permission error, quit Xcode and run the `xcodebuild -resolvePackageDependencies` command from Terminal under the same macOS account, or fix write permissions for Xcode's DerivedData and SwiftPM cache. If recognition cannot start, allow microphone access in **System Settings → Privacy & Security → Microphone**, install the model from **Input**, and retry. If OBS shows a blank page, confirm TypeSub remains open and copy the current URL shown in the app. App data and the downloaded speech model are stored under `~/Library/Application Support/TypeSub/`. If the issue persists, include the exact error and the relevant Xcode build output when reporting it.
+On macOS, run `npm run dist:mac` to package the Electron app as a DMG for the current architecture in `release/`.
 
 ### Optional AI correction
 

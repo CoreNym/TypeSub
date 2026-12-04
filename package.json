@@ -17,6 +17,7 @@
     "pack": "npm run build:engine && electron-builder --dir",
     "dist:setup": "npm run dist:windows",
     "dist:windows": "npm run build:engine && electron-builder --win nsis --x64",
+    "dist:mac": "npm run build:engine && electron-builder --mac dmg",
     "dist:linux": "npm run build:engine && electron-builder --linux AppImage deb --x64",
     "dist": "npm run build:engine && electron-builder"
   },

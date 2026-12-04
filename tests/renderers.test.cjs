@@ -89,29 +89,6 @@ test('manual caption input submits only committed composition text', () => {
   ]);
 });
 
-test('the macOS WebKit adapter routes studio requests', async () => {
-  const source = rendererSource('native-host.js');
-  const requests = [];
-  const host = { postMessage: message => requests.push(message) };
-  const window = { webkit: { messageHandlers: { typeSub: host } } };
-  vm.runInNewContext(source, { window });
-  const receive = window.receiveTypeSub;
-
-  const runtime = window.typeSub.getRuntime();
-  const save = window.typeSub.saveAiConfig({ model: 'caption-model', apiKey: undefined });
-  assert.deepEqual(requests.map(({ method }) => method), ['runtime', 'ai']);
-  assert.equal(Object.hasOwn(requests[1].args[0], 'apiKey'), false);
-  receive({ type: 'response', id: requests[1].id, error: 'Could not save' });
-  receive({ type: 'response', id: requests[0].id, data: { version: '1.0' } });
-  await assert.rejects(save, /Could not save/);
-  assert.deepEqual(await runtime, { version: '1.0' });
-
-  const frames = [];
-  window.typeSub.onEngineFrame((frame) => frames.push(frame));
-  receive({ type: 'frame', data: { typed: '字幕' } });
-  assert.deepEqual(frames, [{ typed: '字幕' }]);
-});
-
 test('session export saves a timed UTF-8 subtitle snapshot and handles empty sessions and cancellation', async () => {
   const button = {};
   const cues = [];

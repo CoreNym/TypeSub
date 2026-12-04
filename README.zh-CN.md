@@ -17,7 +17,7 @@
 ![Migration](https://img.shields.io/badge/Rust%20migration-in%20progress-yellow)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-TypeSub 识别麦克风语音，在 OBS 浏览器来源逐字显示字幕，也支持为汉字显示拼音。Windows、Linux 和 macOS 共用 Electron 工作台和 Rust 字幕引擎。macOS 另提供使用同一套工作台界面的 SwiftUI 原生客户端。
+TypeSub 识别麦克风语音，在 OBS 浏览器来源逐字显示字幕，也支持为汉字显示拼音。Windows、Linux 和 macOS 共用 Electron 工作台和 Rust 字幕引擎。
 
 在「诊断 → 界面语言」可以切换中英文，选择会在下次启动时保留。
 
@@ -48,22 +48,7 @@ npm start
 
 在 Windows x64 上运行 `npm run dist:windows`，即可生成 Electron NSIS 安装包 `release/TypeSub-Setup-<版本>-x64.exe`。运行 `npm run pack` 可生成解包版。从 0.1.2 原生 Windows 安装包迁移时，先退出并卸载旧应用，保留 `%APPDATA%\TypeSub` 目录即可沿用设置、OBS 地址和已下载的模型。使用过 AI 校对的用户请在工作台重新填写 API Key。
 
-### 可选的 macOS 原生客户端（Xcode）
-
-macOS 前端是 `typesub_macos/` 下的原生 SwiftUI 应用，使用 sherpa-onnx Swift package 进行本地语音识别，不依赖 Siri 或 Apple Speech。目前暂不提供安装包，请使用 Xcode 构建和运行：
-
-1. 安装 Xcode，并打开 `typesub_macos/typesub_macos.xcodeproj`。
-2. 在 Xcode 菜单选择 **File → Packages → Resolve Package Versions**，等待 `sherpa-onnx` 和 `onnxruntime-libs` 解析完成。首次解析需要网络连接。
-3. 选择 `typesub_macos` scheme 和 **My Mac**，然后点 **Product → Run**。也可以在仓库根目录执行：
-
-   ```sh
-   xcodebuild -resolvePackageDependencies -project typesub_macos/typesub_macos.xcodeproj -scheme typesub_macos
-   xcodebuild -project typesub_macos/typesub_macos.xcodeproj -scheme typesub_macos -configuration Debug -sdk macosx build
-   ```
-
-应用窗口打开时，会自动在应用内部启动本机 OBS 字幕输出服务，并在界面显示生成的字幕 URL。用户不需要另行启动后端进程。首次使用时，进入「输入」页面下载约 134 MB 的语音模型；按系统提示允许麦克风权限后，点击「开始识别」。模型安装后在本机运行。将应用里显示的 OBS URL 复制到 OBS「浏览器」来源即可。
-
-遇到 **Missing package product 'sherpa-onnx'** 时，在 Xcode 里重新解析 package，并确认可以访问 GitHub，然后重新构建。若解析时报缓存目录权限错误，退出 Xcode 后用当前 macOS 账户在终端运行上面的 `xcodebuild -resolvePackageDependencies` 命令，或修复 Xcode DerivedData 和 SwiftPM 缓存的写入权限。识别无法启动时，检查「系统设置 → 隐私与安全性 → 麦克风」中是否允许 TypeSub 使用麦克风，并确认已在「输入」页面安装模型。OBS 页面空白时，确认 TypeSub 仍在运行，并重新复制应用当前显示的 URL。应用数据和下载的语音模型位于 `~/Library/Application Support/TypeSub/`。问题仍未解决时，反馈具体报错，并附上 Xcode 中相关的构建输出。
+在 macOS 上运行 `npm run dist:mac`，即可在 `release/` 下生成适用于当前架构的 Electron DMG 安装包。
 
 ### 选用 AI 字幕优化
 

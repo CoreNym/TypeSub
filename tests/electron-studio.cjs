@@ -16,8 +16,10 @@ async function checkLayout() {
   const selector = document.querySelector('[data-language-select]');
   const failures = [];
   for (const language of ['zh-CN', 'en']) {
+    document.querySelector('[data-view="settings"]').click();
     selector.value = language;
     selector.dispatchEvent(new Event('change'));
+    for (const group of document.querySelectorAll('#view-settings details')) group.open = true;
     for (const tab of document.querySelectorAll('.nav-item')) {
       tab.click();
       await frame();
@@ -46,12 +48,19 @@ async function verify(win) {
     await delay(100);
     assert.deepEqual(await js('(' + checkLayout.toString() + ')()'), []);
   }
+  await js(`document.querySelector('[data-view="settings"]').click();
+    document.querySelector('#ai-model').value = 'caption-test';
+    document.querySelector('#save-ai').click();`);
+  assert.equal((await js('window.typeSub.getRuntime()')).config.ai.model, 'caption-test');
+  assert.equal((await js('window.typeSub.getRuntime()')).config.language, 'en');
+  await js('document.querySelector("#settings-back").click()');
+  assert.equal(await js('document.querySelector(".view.active").id'), 'view-studio');
   await js('document.querySelector("#export-srt").click()');
   for (let attempt = 0; !await js('document.querySelector("#toast-stack").textContent.includes("No completed captions")'); attempt++) {
     assert.ok(attempt < 50, 'Export should report an empty session');
     await delay(100);
   }
-  console.log(process.platform + ': six studio pages, two languages, four window sizes and SRT export passed');
+  console.log(process.platform + ': studio, settings, language and AI preferences, four window sizes and SRT export passed');
 }
 
 const timeout = setTimeout(() => { console.error('Studio smoke test timed out'); app.exit(1); }, 45000);
