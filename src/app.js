@@ -27,7 +27,6 @@ const state = {
   refreshingMicrophones: false,
   canvasVisible: true,
   typed: '',
-  syllables: [],
   runtime: null
 };
 let microphone;
@@ -45,38 +44,10 @@ function showToast(message, type = 'success') {
   setTimeout(() => toast.remove(), 3400);
 }
 
-function renderCaption() {
-  const s = state.settings;
-  const text = $('caption-text');
-  const pinyin = $('caption-pinyin');
-  const hasText = Boolean(state.typed);
-  text.textContent = state.typed;
-  text.hidden = !hasText;
-  $('empty-hint').hidden = hasText;
-  $('caption-count').textContent = `${Array.from(graphemes.segment(state.typed)).length} 字`;
-  const size = `${s.fontSize * .56}px`;
-  for (const element of [text, $('empty-hint')]) {
-    element.style.fontFamily = `${JSON.stringify(s.fontFamily)}, var(--ui-font)`;
-    element.style.fontSize = size;
-    element.style.color = s.textColor;
-    element.style.textShadow = `0 1px ${s.outlineWidth}px #000a`;
-  }
-  pinyin.textContent = s.pinyin ? state.syllables.join(' ').trim() : '';
-  pinyin.hidden = !hasText || !pinyin.textContent;
-  pinyin.style.fontSize = `${Math.max(10, s.fontSize * s.pinyinSize / 400)}px`;
-  $('caption-cursor').classList.toggle('hidden', !hasText || !state.cursor || !s.cursorBlink);
-}
-
-function renderEngineFrame(frame) {
-  if (frame?.event !== 'frame') return;
-  state.cursor = frame.cursor;
-  if (frame.typed === state.typed && JSON.stringify(frame.syllables) === JSON.stringify(state.syllables)) {
-    $('caption-cursor').classList.toggle('hidden', !state.typed || !state.cursor || !state.settings.cursorBlink);
-    return;
-  }
+function updateCaptionCount(frame) {
+  if (frame?.event !== 'frame' || frame.typed === state.typed) return;
   state.typed = frame.typed || '';
-  state.syllables = frame.syllables || [];
-  renderCaption();
+  $('caption-count').textContent = `${Array.from(graphemes.segment(state.typed)).length} 字`;
 }
 
 function setCanvasVisibility(visible) {
@@ -89,7 +60,6 @@ function setCanvasVisibility(visible) {
 function setSettings(next) {
   state.settings = { ...state.settings, ...next };
   bindControlsFromState();
-  renderCaption();
   window.typeSub.saveConfig(state.settings).catch((error) => showToast(error.message, 'error'));
 }
 
@@ -168,7 +138,7 @@ function openMicrophone(deviceId) {
 function microphoneError(error) {
   switch (error.name) {
     case 'NotAllowedError':
-      return '请在系统隐私设置中允许 TypeSub 使用麦克风。';
+      return '请在系统隐私设置中允许 Typesub 使用麦克风。';
     case 'NotFoundError':
     case 'OverconstrainedError':
       return '找不到所选麦克风。请重新连接，或在「输入」中改选其他设备。';
@@ -293,7 +263,7 @@ function setRecognition(status, label, detail) {
 
 function demoText() {
   closeMicrophone();
-  const text = t('欢迎来到 TypeSub，字幕正在逐个出现。');
+  const text = t('欢迎来到 Typesub，字幕正在逐个出现。');
   $('test-caption').value = text;
   setRecognition('demo', '示例字幕', '正在播放示例');
   window.typeSub.submitCaption(text, { startTest: true }).catch((error) => showToast(error.message, 'error'));
@@ -304,11 +274,6 @@ function manualCaption(replay = false) {
   const text = $('test-caption').value.trim();
   const revise = state.recognition === 'manual' && !replay;
   setRecognition('manual', text ? '手动测试' : '待机', text ? '字幕已发送至画布' : '等待识别');
-  if (replay) {
-    state.typed = '';
-    state.syllables = [];
-    renderCaption();
-  }
   window.typeSub.submitCaption(text, { revise, optimize: replay }).catch((error) => showToast(error.message, 'error'));
 }
 
@@ -339,6 +304,12 @@ function wireManualCaptionInput(input, replay, submit) {
 
 function renderOverlayStatus({ overlayUrl, overlayError, overlayStatus }) {
   const ready = Boolean(overlayUrl);
+  const preview = $('obs-preview');
+  if (ready && preview.getAttribute('src') !== overlayUrl) preview.src = overlayUrl;
+  if (!ready) preview.removeAttribute('src');
+  preview.hidden = !ready;
+  $('preview-placeholder').hidden = ready;
+  $('preview-placeholder').textContent = overlayError ? 'OBS 浏览器源不可用' : '正在连接 OBS 浏览器源…';
   $('obs-url').value = overlayUrl || '';
   $('copy-obs-url').disabled = !ready;
   $('copy-obs-url').hidden = !ready && Boolean(overlayError);
@@ -426,9 +397,8 @@ async function toggleRecognition() {
 }
 
 function clearCaption() {
-  state.typed = ''; state.syllables = [];
   window.typeSub.submitCaption('', { clear: true }).catch((error) => showToast(error.message, 'error'));
-  renderCaption(); showToast('字幕画布已清空');
+  showToast('字幕画布已清空');
 }
 
 function applyPreset(name) {
@@ -667,7 +637,7 @@ function wireEvents() {
       showToast(event.message, 'error');
     }
   });
-  window.typeSub.onEngineFrame(renderEngineFrame);
+  window.typeSub.onEngineFrame(updateCaptionCount);
   window.typeSub.onHotkey((action) => {
     if (action === 'toggleCanvas') $('toggle-canvas').click();
     if (action === 'toggleRecognition') toggleRecognition();
@@ -678,7 +648,6 @@ function wireEvents() {
 async function bootstrap() {
   wireEvents();
   bindControlsFromState();
-  renderCaption();
   let runtime;
   try {
     runtime = await window.typeSub.getRuntime();
@@ -690,16 +659,16 @@ async function bootstrap() {
   state.runtime = runtime;
   state.settings = { ...DEFAULT_SETTINGS, ...(runtime.config?.settings || {}) };
   renderOverlayStatus(runtime);
-  $('version-label').textContent = `TypeSub v${runtime.version}`;
+  $('version-label').textContent = `Typesub v${runtime.version}`;
   const ai = runtime.config.ai;
   $('ai-provider').replaceChildren(...Object.entries(ai.profiles).map(([id, profile]) => new Option(profile.name, id)));
   $('ai-provider').value = ai.provider;
   renderAiProvider();
-  bindControlsFromState(); renderCaption();
+  bindControlsFromState();
   state.speechModel = runtime.speechModel;
   renderSpeechModel();
   setRecognition('idle', '待机', '等待识别');
-  setCanvasVisibility(true);
+  setCanvasVisibility(runtime.captionVisible);
   scanMicrophones().catch(() => {});
   $('data-path').textContent = runtime.dataDir; $('log-path').textContent = runtime.logPath;
 }

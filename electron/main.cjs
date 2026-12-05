@@ -10,6 +10,8 @@ const { providers, readAiSettings, profileFor, updateAiSettings } = require('./a
 const { createCaptionPipeline } = require('./caption-pipeline.cjs');
 const { createSpeechModel } = require('./speech-model.cjs');
 
+app.setName(require('../package.json').productName);
+
 const dataDir = path.join(app.getPath('appData'), 'TypeSub');
 const configPath = path.join(dataDir, 'config.json');
 const logPath = path.join(dataDir, 'typesub.log');
@@ -101,7 +103,7 @@ function stopRecognition({ clear = true } = {}) {
 }
 
 async function startRecognition(sampleRate) {
-  if (!engineProcess?.stdin?.writable) return { ok: false, message: '字幕引擎未启动，请重新启动 TypeSub。' };
+  if (!engineProcess?.stdin?.writable) return { ok: false, message: '字幕引擎未启动，请重新启动 Typesub。' };
   if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 96000) {
     return { ok: false, message: '麦克风采样率不受支持。' };
   }
@@ -123,7 +125,7 @@ async function startRecognition(sampleRate) {
     : process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
   env[libraryPath] = [nativeDir, env[libraryPath]].filter(Boolean).join(path.delimiter);
   const child = utilityProcess.fork(path.join(__dirname, 'speech-worker.cjs'), [modelDirectory], {
-    env, serviceName: 'TypeSub Speech Recognition', stdio: 'pipe'
+    env, serviceName: `${app.name} Speech Recognition`, stdio: 'pipe'
   });
   captions.clear();
   const session = { id: crypto.randomUUID(), child, sampleRate, hasPartial: false, pending: 0, ready: false };
@@ -248,7 +250,7 @@ async function createWindow() {
     backgroundColor: '#f5f5f5',
     titleBarStyle: 'hidden',
     titleBarOverlay: process.platform === 'darwin' ? false : { color: '#f5f5f5', height: 32 },
-    title: 'TypeSub',
+    title: app.name,
     icon: appIcon,
     autoHideMenuBar: true,
     webPreferences: {
@@ -300,7 +302,7 @@ function createTray() {
 function updateTrayMenu() {
   if (!tray) return;
   const english = (readConfig().language || (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en')) === 'en';
-  tray.setToolTip('TypeSub');
+  tray.setToolTip(app.name);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: english ? 'Open studio' : '打开控制台', click: openStudio },
     { label: english ? 'Show/hide captions' : '显示/隐藏字幕', click: () => {
@@ -310,7 +312,7 @@ function updateTrayMenu() {
       mainWindow?.webContents.send('hotkey', 'toggleRecognition');
     } },
     { type: 'separator' },
-    { label: english ? 'Quit TypeSub' : '退出 TypeSub', click: () => { app.isQuitting = true; app.quit(); } }
+    { label: english ? `Quit ${app.name}` : `退出 ${app.name}`, click: () => { app.isQuitting = true; app.quit(); } }
   ]));
 }
 
@@ -377,6 +379,7 @@ async function runtimeInfo() {
     dataDir,
     logPath,
     ...overlayStatus,
+    captionVisible,
     config: {
       language: config.language || (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en'),
       settings: config.settings || {},

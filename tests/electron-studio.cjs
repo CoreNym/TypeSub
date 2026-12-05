@@ -49,6 +49,19 @@ async function verify(win) {
     assert.ok(attempt < 100, 'The studio must finish initialization and connect to the OBS service');
     await delay(100);
   }
+  const sourceUrl = await js('document.querySelector("#obs-url").value');
+  for (const hidden of [true, false]) {
+    await js('document.querySelector("#toggle-canvas").click()');
+    for (let attempt = 0; ; attempt++) {
+      const preview = win.webContents.mainFrame.frames.find(frame => frame.url === sourceUrl);
+      if (preview && await preview.executeJavaScript('document.querySelector("#stage")?.hidden') === hidden) break;
+      assert.ok(attempt < 100, 'The embedded OBS source must follow the visibility button');
+      await delay(50);
+    }
+  }
+  assert.equal(app.name, 'Typesub');
+  assert.equal(win.getTitle(), 'Typesub');
+  assert.equal(path.basename(process.execPath, '.exe'), 'Typesub');
   win.setMinimumSize(320, 320);
   for (const [width, height] of [[1120, 780], [940, 680], [720, 540], [480, 640]]) {
     win.setContentSize(width, height);

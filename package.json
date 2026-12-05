@@ -1,7 +1,9 @@
 {
   "name": "typesub",
+  "productName": "Typesub",
+  "desktopName": "Typesub.desktop",
   "version": "0.1.2",
-  "description": "TypeSub - offline speech recognition and live OBS captions",
+  "description": "Typesub",
   "homepage": "https://github.com/Top-Dimension/TypeSub",
   "main": "electron/main.cjs",
   "author": "TypeSub <contact@tpdsite.com>",
@@ -10,10 +12,10 @@
   "scripts": {
     "build:engine": "cargo build --locked --manifest-path rust/Cargo.toml --release",
     "test:app": "node --test tests/*.test.cjs",
-    "test:ui": "electron tests/electron-studio.cjs",
+    "test:ui": "node scripts/dev.cjs tests/electron-studio.cjs",
     "test:engine": "cargo test --locked --manifest-path rust/Cargo.toml",
-    "start": "npm run build:engine && electron .",
-    "dev": "electron .",
+    "start": "npm run build:engine && node scripts/dev.cjs .",
+    "dev": "node scripts/dev.cjs .",
     "pack": "npm run build:engine && electron-builder --dir",
     "dist:setup": "npm run dist:windows",
     "dist:windows": "npm run build:engine && electron-builder --win nsis --x64",
@@ -23,11 +25,11 @@
   },
   "devDependencies": {
     "electron": "^45.6.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "resedit": "^1.7.2"
   },
   "build": {
     "appId": "com.topovire.typesub",
-    "productName": "TypeSub",
     "directories": {
       "output": "release"
     },
@@ -50,7 +52,7 @@
       "icon": "packaging/icons/TypeSub.icns",
       "target": "dmg",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "TypeSub uses the microphone to generate live captions on this computer."
+        "NSMicrophoneUsageDescription": "Typesub uses the microphone to generate live captions on this computer."
       },
       "extraResources": [
         {
@@ -60,12 +62,14 @@
       ]
     },
     "linux": {
+      "executableName": "Typesub",
       "icon": "src/assets/app-icon.png",
       "target": [
         "AppImage",
         "deb"
       ],
       "category": "AudioVideo",
+      "description": "Offline speech recognition and live OBS captions",
       "extraResources": [
         {
           "from": "rust/target/release/typesub-engine",
@@ -74,7 +78,7 @@
       ]
     },
     "appImage": {
-      "artifactName": "TypeSub-${version}-${arch}.${ext}"
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
     },
     "deb": {
       "afterInstall": "packaging/linux/after-install.sh",
@@ -106,7 +110,7 @@
       ]
     },
     "nsis": {
-      "artifactName": "TypeSub-Setup-${version}-${arch}.${ext}"
+      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
     }
   },
   "dependencies": {

@@ -58,6 +58,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .quick-actions { flex-wrap: wrap; gap: 10px 14px; }
 .inline-actions { flex-wrap: wrap; }
 .action-spacer { flex: 1; }
+.visibility-control { display: grid; justify-items: center; gap: 4px; }
 .workspace-status { color: var(--muted); font-size: 12px; }
 .workspace-status.listening { color: var(--accent-hover); }
 .primary-btn, .secondary-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 31px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--control); box-shadow: 0 1px 2px #1f2b3312; font-weight: 550; }
@@ -85,13 +86,9 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .preview-badge { padding: 4px 8px; border-radius: 999px; background: #ffffffd0; color: var(--ink); font-size: 10px; }
 .preview-bottom { color: #ffffffc7; font-size: 11px; }
 #caption-count { font-variant-numeric: tabular-nums; }
-#caption-count, #caption-text, #caption-pinyin { unicode-bidi: plaintext; }
-.caption-stage { display: grid; align-content: center; justify-items: stretch; min-height: 172px; text-align: center; }
-.caption-display { display: block; min-width: 0; align-self: center; color: white; font-size: 36px; font-weight: 650; line-height: 1.18; overflow-wrap: anywhere; white-space: pre-wrap; }
-.caption-display:has(#caption-text[hidden]) { display: none; }
-#caption-pinyin { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: #ffffffc2; font-weight: 500; margin-top: 12px; }
-.caption-cursor { display: inline-block; width: .055em; height: .84em; margin-left: 3px; background: currentColor; animation: blink 1s step-end infinite; }
-@keyframes blink { 50% { opacity: 0; } }
+.preview-viewport { display: grid; place-items: center; min-width: 0; }
+#obs-preview { display: block; width: 100%; height: 100%; min-height: 176px; border: 0; }
+#preview-placeholder { color: #ffffffc7; }
 
 .source-row { display: grid; gap: 9px; padding: 16px; border-radius: 14px; }
 .row-heading > span { color: var(--muted); font-size: 11px; }
