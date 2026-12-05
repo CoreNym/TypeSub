@@ -11,8 +11,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
@@ -21,4 +21,4 @@ jobs:
       - if: runner.os != 'Linux'
         run: npm run test:ui
       - if: runner.os == 'Linux'
-        run: xvfb-run -a npm run test:ui -- --no-sandbox
+        run: dbus-run-session -- xvfb-run -a npm run test:ui -- --no-sandbox

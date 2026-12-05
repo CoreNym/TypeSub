@@ -3,7 +3,7 @@
 [英文](README.md) | 中文
 
 <p align="center">
-  <img src="LOGO.png" alt="TypeSub Logo" width="300">
+  <img src="artwork/typesub-live-captions.png" alt="TypeSub 将麦克风语音实时转为 OBS 直播字幕" width="900">
 </p>
 
 > 下方下载链接指向 0.1.2 预发布版。体验本次 Windows Electron 迁移，请运行当前源码或按下文生成安装包。

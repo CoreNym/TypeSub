@@ -1,6 +1,7 @@
 // Run with Electron so the test uses the production window, preload and renderer.
 const { app } = require('electron');
 const assert = require('node:assert/strict');
+const { isDeepStrictEqual } = require('node:util');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -37,7 +38,13 @@ async function checkLayout() {
 }
 
 async function verify(win) {
-  const js = expression => win.webContents.executeJavaScript(expression);
+  const js = async expression => {
+    try {
+      return await win.webContents.executeJavaScript(expression);
+    } catch (cause) {
+      throw new Error('Renderer check failed: ' + expression, { cause });
+    }
+  };
   for (let attempt = 0; !await js('!!document.querySelector("#obs-url")?.value'); attempt++) {
     assert.ok(attempt < 100, 'The studio must finish initialization and connect to the OBS service');
     await delay(100);
@@ -69,14 +76,23 @@ async function verify(win) {
   await js(`document.querySelector('[data-view="history"]').click()`);
   assert.equal(await js('document.querySelector("#page-title").textContent'), 'Caption history');
   const cue = { startMs: 1200, endMs: 2100, text: '工作台' };
+  async function expectHistory(expected) {
+    const readHistory = 'Array.from(document.querySelectorAll("#history-list li span"), node => node.textContent)';
+    const deadline = Date.now() + 5000;
+    let rows = await js(readHistory);
+    while (Date.now() < deadline && !isDeepStrictEqual(rows, expected)) {
+      await delay(25);
+      rows = await js(readHistory);
+    }
+    assert.deepEqual(rows, expected);
+  }
   win.webContents.send('transcript-change', { index: 0, cue });
-  assert.equal(await js('document.querySelector("#history-list li span").textContent'), cue.text);
+  await expectHistory([cue.text]);
   win.webContents.send('transcript-change', { index: 0, cue: { ...cue, text: '工作台。' } });
-  assert.deepEqual(await js('Array.from(document.querySelectorAll("#history-list li span"), node => node.textContent)'), ['工作台。']);
+  await expectHistory(['工作台。']);
   await js(`document.querySelector('[data-view="studio"]').click(); document.querySelector('#try-demo').click();`);
-  await js('window.typeSub.getTranscript()');
   await js(`document.querySelector('[data-view="history"]').click()`);
-  assert.equal(await js('document.querySelector("#history-list").childElementCount'), 0);
+  await expectHistory([]);
   await js('document.querySelector("#view-history #export-srt").click()');
   for (let attempt = 0; !await js('document.querySelector("#toast-stack").textContent.includes("No completed captions")'); attempt++) {
     assert.ok(attempt < 50, 'Export should report an empty session');

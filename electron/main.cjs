@@ -13,7 +13,8 @@ const { createSpeechModel } = require('./speech-model.cjs');
 const dataDir = path.join(app.getPath('appData'), 'TypeSub');
 const configPath = path.join(dataDir, 'config.json');
 const logPath = path.join(dataDir, 'typesub.log');
-const appIcon = path.join(__dirname, '..', 'LOGO.png');
+const assetDir = path.join(__dirname, '..', 'src', 'assets');
+const appIcon = path.join(assetDir, 'app-icon.png');
 const studioPath = path.join(__dirname, '..', 'src', 'index.html');
 const studioUrl = pathToFileURL(studioPath).href;
 let mainWindow;
@@ -288,7 +289,9 @@ function openStudio() {
 }
 
 function createTray() {
-  const icon = nativeImage.createFromPath(appIcon).resize({ width: 20, height: 20 });
+  const icon = process.platform === 'darwin'
+    ? nativeImage.createFromPath(path.join(assetDir, 'trayTemplate.png'))
+    : nativeImage.createFromPath(appIcon).resize({ width: 20, height: 20 });
   tray = new Tray(icon);
   updateTrayMenu();
   tray.on('double-click', openStudio);
@@ -319,6 +322,7 @@ async function retryOverlay() {
 }
 
 async function start() {
+  if (process.platform === 'darwin' && !app.isPackaged) app.dock.setIcon(appIcon);
   if (process.platform === 'win32') app.setAppUserModelId('com.topovire.typesub');
   ensureDirs();
   const config = readConfig();

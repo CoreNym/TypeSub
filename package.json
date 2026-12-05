@@ -47,6 +47,7 @@
       }
     ],
     "mac": {
+      "icon": "packaging/icons/TypeSub.icns",
       "target": "dmg",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "TypeSub uses the microphone to generate live captions on this computer."
@@ -59,6 +60,7 @@
       ]
     },
     "linux": {
+      "icon": "src/assets/app-icon.png",
       "target": [
         "AppImage",
         "deb"
@@ -94,6 +96,7 @@
       ]
     },
     "win": {
+      "icon": "packaging/icons/TypeSub.ico",
       "target": "nsis",
       "extraResources": [
         {
