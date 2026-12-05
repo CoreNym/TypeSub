@@ -43,9 +43,6 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .page-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 24px; }
 .page-header h1 { margin-bottom: 5px; font-size: 25px; font-weight: 700; line-height: 1.2; }
 .page-header p { color: var(--muted); }
-.local-badge { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 7px 11px; border: 1px solid white; border-radius: 999px; box-shadow: 0 2px 6px #1f2b330a; background: #ffffffad; color: var(--accent-hover); font-size: 11px; font-weight: 600; }
-.lock-icon { position: relative; display: inline-block; width: 9px; height: 7px; margin-top: 3px; border: 1px solid; border-radius: 2px; }
-.lock-icon::before { position: absolute; top: -5px; left: 1px; width: 5px; height: 5px; border: 1px solid; border-bottom: 0; border-radius: 4px 4px 0 0; content: ''; }
 .view { display: none; }
 .view.active { display: grid; grid-template-columns: minmax(0, 1fr); }
 .workspace { gap: 20px; }

@@ -23,7 +23,6 @@ const ENGLISH = {
   '诊断': 'Diagnostics',
   '管理实时识别与字幕输出': 'Manage live recognition and caption output',
   '调整 TypeSub 的字幕偏好': 'Adjust TypeSub caption preferences',
-  '本地优先': 'Local first',
   '开始使用本地字幕': 'Get started with local captions',
   '先下载一次普通话 / English 语音模型（约 134 MB），之后即可离线识别。': 'Download the Mandarin / English speech model (about 134 MB) once to recognize speech offline.',
   '下载并安装模型': 'Download and install model',
