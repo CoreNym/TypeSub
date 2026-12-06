@@ -1,4 +1,20 @@
 const ENGLISH = {
+  '全局快捷键': 'Global shortcuts',
+  '修改快捷键': 'Edit shortcuts',
+  '静音后自动淡出字幕': 'Fade captions after silence',
+  '淡出前停留时间': 'Time before fading',
+  '选中输入框后按下组合键或功能键，按退格键解除绑定。应用在后台时也会响应。': 'Select a field and press a key combination or function key. Press Backspace to clear it. Shortcuts also work in the background.',
+  '首次使用，请至少绑定一个快捷键后继续。': 'Set at least one shortcut to continue.',
+  '暂停或恢复识别': 'Pause or resume recognition',
+  '显示或隐藏字幕': 'Show or hide captions',
+  '清空当前字幕': 'Clear current caption',
+  '未绑定': 'Unassigned',
+  '保存快捷键': 'Save shortcuts',
+  '取消': 'Cancel',
+  '请至少绑定一个快捷键。': 'Set at least one shortcut.',
+  '请选择组合键或功能键。': 'Choose a key combination or function key.',
+  '两个操作使用了相同的快捷键。': 'Two actions use the same shortcut.',
+  '此快捷键无法注册，请换一个组合。': 'This shortcut is unavailable. Choose a different combination.',
   '已安装，可离线识别': 'Installed for offline recognition',
   '正在安装…': 'Installing…',
   '已停止': 'Stopped',
@@ -11,7 +27,7 @@ const ENGLISH = {
   '实时字幕工作台': 'Live caption studio',
   '工作台': 'Studio',
   '返回工作台': 'Back to Studio',
-  'TypeSub 工作台': 'TypeSub Studio',
+  'Typesub 工作台': 'Typesub Studio',
   '设置': 'Settings',
   '语音输入': 'Speech input',
   '外观': 'Appearance',
@@ -22,11 +38,14 @@ const ENGLISH = {
   '预设': 'Presets',
   '诊断': 'Diagnostics',
   '管理实时识别与字幕输出': 'Manage live recognition and caption output',
-  '调整 TypeSub 的字幕偏好': 'Adjust TypeSub caption preferences',
+  '调整 Typesub 的字幕偏好': 'Adjust Typesub caption preferences',
   '开始使用本地字幕': 'Get started with local captions',
   '先下载一次普通话 / English 语音模型（约 134 MB），之后即可离线识别。': 'Download the Mandarin / English speech model (about 134 MB) once to recognize speech offline.',
   '下载并安装模型': 'Download and install model',
-  '字幕预览': 'Caption preview',
+  'OBS 浏览器源预览': 'OBS browser source preview',
+  '控制 OBS 字幕，预览同步显示': 'Controls OBS captions and this preview',
+  '正在连接 OBS 浏览器源…': 'Connecting to the OBS browser source…',
+  'OBS 浏览器源不可用': 'OBS browser source unavailable',
   '字幕将在这里逐字显示': 'Captions will appear here as you speak',
   '中文 · 麦克风': 'Chinese · Microphone',
   '安装模型': 'Install model',
@@ -172,8 +191,8 @@ const ENGLISH = {
   '清除 Key': 'Clear key',
   '未设置，使用原文': 'Not configured; using raw captions',
   '已启用': 'Enabled',
-  '首次下载后，TypeSub 会在本机离线识别麦克风音频。': 'Download the model once to recognize speech offline on this device.',
-  'TypeSub 语音模型': 'TypeSub speech model',
+  '首次下载后，Typesub 会在本机离线识别麦克风音频。': 'Download the model once to recognize speech offline on this device.',
+  'Typesub 语音模型': 'Typesub speech model',
   '检测中': 'Checking',
   '普通话和英语 · Zipformer': 'Mandarin and English · Zipformer',
   '模型下载进度': 'Model download progress',
@@ -206,7 +225,7 @@ const ENGLISH = {
   '正在读取麦克风列表…': 'Loading microphones…',
   '暂停识别后可以切换麦克风。': 'Pause recognition to change microphones.',
   '如果列表只有系统默认，请点击「刷新设备」以读取设备名称。': 'Select Refresh devices to load microphone names.',
-  '请在系统隐私设置中允许 TypeSub 使用麦克风。': 'Allow TypeSub to use the microphone in your system privacy settings.',
+  '请在系统隐私设置中允许 Typesub 使用麦克风。': 'Allow Typesub to use the microphone in your system privacy settings.',
   '找不到所选麦克风。请重新连接，或在「输入」中改选其他设备。': 'The selected microphone was not found. Reconnect it or choose another device under Input.',
   '无法打开麦克风。请检查连接，以及设备是否被其他程序占用。': 'Could not open the microphone. Check its connection and whether another app is using it.',
   '无法读取麦克风。': 'Could not access the microphone.',
@@ -215,7 +234,7 @@ const ENGLISH = {
   '未下载': 'Not installed',
   '语音模型已下载，可离线识别': 'Speech model installed. Offline recognition is ready.',
   '模型下载失败，请重试': 'Model download failed. Please try again.',
-  '欢迎来到 TypeSub，字幕正在逐个出现。': 'Welcome to TypeSub. Captions appear one character at a time.',
+  '欢迎来到 Typesub，字幕正在逐个出现。': 'Welcome to Typesub. Captions appear one character at a time.',
   '示例字幕': 'Sample caption',
   '正在播放示例': 'Playing sample',
   '手动测试': 'Manual test',
@@ -245,7 +264,7 @@ const ENGLISH = {
   '等待语音': 'Waiting for speech',
   '请检查语音输入': 'Check speech input',
   '不可用': 'Unavailable',
-  '字幕引擎未启动，请重新启动 TypeSub。': 'Caption engine is not running. Restart TypeSub.',
+  '字幕引擎未启动，请重新启动 Typesub。': 'Caption engine is not running. Restart Typesub.',
   '麦克风采样率不受支持。': 'Microphone sample rate is unsupported.',
   '语音识别已在运行。': 'Speech recognition is already running.',
   '当前安装包不包含此系统架构的语音引擎。': 'This installation does not include a speech engine for your system architecture.',
@@ -285,7 +304,7 @@ function t(text) {
 }
 
 function translateNode(node) {
-  if (node.parentElement?.closest('#caption-lines, #caption-pinyin, #history-list')) return;
+  if (node.parentElement?.closest('#history-list')) return;
   const current = node.nodeValue;
   let source = sourceText.get(node);
   if (source === undefined || (current !== source && current !== englishText(source))) {
@@ -298,7 +317,7 @@ function translateNode(node) {
 }
 
 function translateElement(element) {
-  if (element.closest('#caption-lines, #caption-pinyin, #history-list')) return;
+  if (element.closest('#history-list')) return;
   for (const attr of ['placeholder', 'title', 'aria-label']) {
     if (!element.hasAttribute(attr)) continue;
     const current = element.getAttribute(attr);

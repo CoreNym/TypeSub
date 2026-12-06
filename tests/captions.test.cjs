@@ -162,3 +162,68 @@ test('session export keeps one timed cue per final utterance and applies accepte
   captions.startTranscript();
   assert.deepEqual(captions.getTranscript(), []);
 });
+
+test('global shortcut updates can swap actions and roll back a partial registration', () => {
+  const { createShortcuts } = require('../electron/shortcuts.cjs');
+  const keys = new Map();
+  const dispatched = [];
+  const manager = createShortcuts({
+    register(key, listener) {
+      if (key === 'Ctrl+X' || keys.has(key)) return false;
+      keys.set(key, listener);
+      return true;
+    },
+    unregister: key => keys.delete(key)
+  }, (...args) => dispatched.push(args));
+  const original = { clear: 'Ctrl+A', toggleCanvas: 'Ctrl+B' };
+  assert.equal(manager.apply(original).ok, true);
+  assert.equal(manager.apply({ clear: 'Ctrl+A', toggleCanvas: 'Ctrl+A' }).ok, false);
+  assert.equal(manager.apply({ clear: 'Ctrl+X', toggleCanvas: 'Ctrl+C' }).ok, false);
+  assert.deepEqual([...keys.keys()].sort(), ['Ctrl+A', 'Ctrl+B']);
+  keys.get('Ctrl+A')();
+  assert.deepEqual(dispatched.pop(), ['clear', 'Ctrl+A']);
+  assert.equal(manager.apply({ clear: 'Ctrl+B', toggleCanvas: 'Ctrl+A' }).ok, true);
+  keys.get('Ctrl+A')();
+  assert.deepEqual(dispatched.pop(), ['toggleCanvas', 'Ctrl+A']);
+  manager.apply({});
+  assert.equal(keys.size, 0);
+  assert.equal(manager.restore({ ...original, toggleRecognition: 'Ctrl+X' }).action, 'toggleRecognition');
+  assert.deepEqual([...keys.keys()].sort(), ['Ctrl+A', 'Ctrl+B']);
+});
+
+test('silence fades only fully typed final speech and cancels on the next utterance', () => {
+  const { createCaptionFade } = require('../electron/caption-fade.cjs');
+  let pending;
+  const changes = [];
+  const fade = createCaptionFade(value => changes.push(value), {
+    clearTimeout() { pending = undefined; },
+    setTimeout(callback, ms) { pending = { callback, ms }; return pending; }
+  });
+  fade.speech(false);
+  fade.text('短句');
+  fade.frame('短句');
+  assert.equal(pending, undefined);
+  fade.speech(true);
+  fade.text('短句。');
+  fade.frame('短句');
+  assert.equal(pending, undefined);
+  fade.frame('短句。');
+  assert.equal(pending.ms, 4000);
+  fade.text('短句！');
+  assert.equal(pending, undefined);
+  fade.frame('短句！');
+  pending.callback();
+  fade.speech(false);
+  fade.text('下一句');
+  fade.frame('');
+  assert.deepEqual(changes, [true]);
+  fade.frame('下');
+  assert.deepEqual(changes, [true, false]);
+  fade.speech(true);
+  fade.text('结束');
+  fade.frame('结束');
+  fade.configure({ fadeSeconds: 10 });
+  assert.equal(pending.ms, 10000);
+  fade.configure({ autoFade: false });
+  assert.equal(pending, undefined);
+});

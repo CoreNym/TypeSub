@@ -2,9 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src http://127.0.0.1:*/overlay/; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TypeSub</title>
+  <title>Typesub</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -12,8 +12,8 @@
   <div class="app-shell">
     <header class="topbar">
       <nav class="top-nav">
-        <button class="nav-item brand active" data-view="studio" aria-current="page" aria-label="TypeSub 工作台" title="工作台">
-          <img class="brand-mark" src="../LOGO.png" alt="" width="38" height="38"><strong>TypeSub</strong>
+        <button class="nav-item brand active" data-view="studio" aria-current="page" aria-label="Typesub 工作台" title="工作台">
+          <img class="brand-mark" src="../LOGO.png" alt="" width="38" height="38"><strong>Typesub</strong>
         </button>
         <button class="nav-item" data-view="history">字幕历史</button>
         <button class="nav-item" data-view="settings"><span aria-hidden="true">⚙︎</span>设置</button>
@@ -41,15 +41,17 @@
             <button class="secondary-btn" id="try-demo"><span aria-hidden="true">▶</span>开始测试</button>
             <button class="secondary-btn" id="clear-caption">清空画布</button>
             <span class="action-spacer"></span>
-            <button class="secondary-btn" id="toggle-canvas"><span id="canvas-icon" class="eye-icon off" aria-hidden="true"></span><span id="canvas-label">隐藏字幕</span></button>
+            <div class="visibility-control">
+              <button class="secondary-btn" id="toggle-canvas" aria-describedby="visibility-help"><span id="canvas-icon" class="eye-icon off" aria-hidden="true"></span><span id="canvas-label">隐藏字幕</span></button>
+              <small id="visibility-help" class="field-help">控制 OBS 字幕，预览同步显示</small>
+            </div>
             <span class="workspace-status" id="workspace-status">启动中</span>
           </div>
           <div class="preview-frame">
-            <div class="preview-meta"><span>字幕预览</span><span class="preview-badge" id="preview-state">预览</span></div>
-            <div class="caption-stage" id="caption-stage">
-              <div class="caption-display" id="caption-lines"><span id="caption-text" hidden></span><span class="caption-cursor hidden" id="caption-cursor" aria-hidden="true"></span></div>
-              <div class="caption-display" id="empty-hint">字幕将在这里逐字显示</div>
-              <div id="caption-pinyin" hidden></div>
+            <div class="preview-meta"><span>OBS 浏览器源预览</span><span class="preview-badge" id="preview-state">预览</span></div>
+            <div class="preview-viewport">
+              <iframe id="obs-preview" title="OBS 浏览器源预览" sandbox="allow-scripts allow-same-origin" hidden></iframe>
+              <span id="preview-placeholder">正在连接 OBS 浏览器源…</span>
             </div>
             <div class="preview-bottom"><span>中文 · 麦克风</span><span id="caption-count">0 字</span></div>
           </div>
@@ -85,6 +87,10 @@
         <section class="view settings-view" id="view-settings" aria-labelledby="page-title">
           <button type="button" class="secondary-btn align-start" id="settings-back"><span aria-hidden="true">←</span>返回工作台</button>
           <div class="panel language-row"><label class="field-label">界面语言<select data-language-select><option value="zh-CN">中文</option><option value="en">English</option></select></label></div>
+          <details class="setting-group" id="settings-shortcuts">
+            <summary>全局快捷键</summary>
+            <div class="setting-fields"><button type="button" class="secondary-btn" id="edit-shortcuts">修改快捷键</button></div>
+          </details>
           <details class="setting-group" id="settings-input">
             <summary>语音输入</summary>
             <div class="setting-fields form-stack">
@@ -121,6 +127,8 @@
               <div class="color-row"><label>文字颜色<input type="color" id="text-color" value="#ffffff"></label><label>描边颜色<input type="color" id="outline-color" value="#081019"></label><label>背景色<input type="color" id="background-color" value="#18d27b"></label></div>
               <label class="field-label">背景<select id="background-mode"><option value="transparent">透明</option><option value="green">纯绿抠像</option><option value="black">纯黑</option><option value="custom">自定义颜色</option></select></label>
               <label class="range-row"><span>描边宽度</span><input type="range" id="outline-width" min="0" max="10" value="3"><output id="outline-value">3 px</output></label>
+              <label class="switch-row"><span>静音后自动淡出字幕</span><input type="checkbox" id="auto-fade"></label>
+              <label class="range-row"><span>淡出前停留时间</span><input type="range" id="fade-seconds" min="1" max="30" value="4"><output id="fade-seconds-value">4 s</output></label>
               <label class="switch-row"><span>光标闪烁</span><input type="checkbox" id="cursor-blink" checked></label>
               <label class="switch-row"><span>显示拼音</span><input type="checkbox" id="pinyin-toggle" checked></label>
               <label class="switch-row"><span>显示声调</span><input type="checkbox" id="tone-toggle" checked></label>
@@ -140,7 +148,7 @@
             <summary>诊断与日志</summary>
             <div class="setting-fields form-stack">
               <p class="field-help">诊断导出不包含音频、字幕或 API Key</p>
-              <div class="status-row"><span>主程序</span><b id="version-label">TypeSub</b></div>
+              <div class="status-row"><span>主程序</span><b id="version-label">Typesub</b></div>
               <div class="status-row"><span>字幕输出</span><b id="diagnostic-source">启动中</b></div>
               <div class="status-row"><span>语音识别</span><b id="diagnostic-recognition">待机</b></div>
               <div class="path-row"><span>配置目录</span><code id="data-path"></code><button class="secondary-btn" id="open-data">打开</button></div>
@@ -152,6 +160,21 @@
       </div>
     </main>
   </div>
+  <dialog id="shortcut-dialog" aria-labelledby="shortcut-title" aria-describedby="shortcut-help">
+    <h2 id="shortcut-title">全局快捷键</h2>
+    <p class="field-help" id="shortcut-help">选中输入框后按下组合键或功能键，按退格键解除绑定。应用在后台时也会响应。</p>
+    <p id="shortcut-required" class="field-help">首次使用，请至少绑定一个快捷键后继续。</p>
+    <div class="form-stack">
+      <label class="field-label">暂停或恢复识别<input readonly data-shortcut="toggleRecognition" placeholder="未绑定"></label>
+      <label class="field-label">显示或隐藏字幕<input readonly data-shortcut="toggleCanvas" placeholder="未绑定"></label>
+      <label class="field-label">清空当前字幕<input readonly data-shortcut="clear" placeholder="未绑定"></label>
+    </div>
+    <p id="shortcut-error" class="field-help source-error" role="alert"></p>
+    <div class="inline-actions">
+      <button class="primary-btn" type="button" id="save-shortcuts">保存快捷键</button>
+      <button class="secondary-btn" type="button" id="cancel-shortcuts">取消</button>
+    </div>
+  </dialog>
   <div class="toast-stack" id="toast-stack" role="status"></div>
   <script src="./i18n.js"></script>
   <script src="./app.js"></script>

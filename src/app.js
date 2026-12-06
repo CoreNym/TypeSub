@@ -15,6 +15,8 @@ const DEFAULT_SETTINGS = {
   outlineWidth: 3,
   minInterval: 45,
   cursorBlink: true,
+  autoFade: true,
+  fadeSeconds: 4,
   microphoneId: '',
   preset: 'gaming',
   language: 'zh-CN'
@@ -27,7 +29,6 @@ const state = {
   refreshingMicrophones: false,
   canvasVisible: true,
   typed: '',
-  syllables: [],
   runtime: null
 };
 let microphone;
@@ -45,38 +46,10 @@ function showToast(message, type = 'success') {
   setTimeout(() => toast.remove(), 3400);
 }
 
-function renderCaption() {
-  const s = state.settings;
-  const text = $('caption-text');
-  const pinyin = $('caption-pinyin');
-  const hasText = Boolean(state.typed);
-  text.textContent = state.typed;
-  text.hidden = !hasText;
-  $('empty-hint').hidden = hasText;
-  $('caption-count').textContent = `${Array.from(graphemes.segment(state.typed)).length} 字`;
-  const size = `${s.fontSize * .56}px`;
-  for (const element of [text, $('empty-hint')]) {
-    element.style.fontFamily = `${JSON.stringify(s.fontFamily)}, var(--ui-font)`;
-    element.style.fontSize = size;
-    element.style.color = s.textColor;
-    element.style.textShadow = `0 1px ${s.outlineWidth}px #000a`;
-  }
-  pinyin.textContent = s.pinyin ? state.syllables.join(' ').trim() : '';
-  pinyin.hidden = !hasText || !pinyin.textContent;
-  pinyin.style.fontSize = `${Math.max(10, s.fontSize * s.pinyinSize / 400)}px`;
-  $('caption-cursor').classList.toggle('hidden', !hasText || !state.cursor || !s.cursorBlink);
-}
-
-function renderEngineFrame(frame) {
-  if (frame?.event !== 'frame') return;
-  state.cursor = frame.cursor;
-  if (frame.typed === state.typed && JSON.stringify(frame.syllables) === JSON.stringify(state.syllables)) {
-    $('caption-cursor').classList.toggle('hidden', !state.typed || !state.cursor || !state.settings.cursorBlink);
-    return;
-  }
+function updateCaptionCount(frame) {
+  if (frame?.event !== 'frame' || frame.typed === state.typed) return;
   state.typed = frame.typed || '';
-  state.syllables = frame.syllables || [];
-  renderCaption();
+  $('caption-count').textContent = `${Array.from(graphemes.segment(state.typed)).length} 字`;
 }
 
 function setCanvasVisibility(visible) {
@@ -89,7 +62,6 @@ function setCanvasVisibility(visible) {
 function setSettings(next) {
   state.settings = { ...state.settings, ...next };
   bindControlsFromState();
-  renderCaption();
   window.typeSub.saveConfig(state.settings).catch((error) => showToast(error.message, 'error'));
 }
 
@@ -108,6 +80,9 @@ function bindControlsFromState() {
   renderRange('outline-width', 'outline-value', s.outlineWidth, ' px');
   renderRange('caption-interval', 'caption-interval-value', s.minInterval, ' ms');
   $('cursor-blink').checked = s.cursorBlink;
+  $('auto-fade').checked = s.autoFade;
+  $('fade-seconds').disabled = !s.autoFade;
+  renderRange('fade-seconds', 'fade-seconds-value', s.fadeSeconds, ' s');
   renderMicrophoneOptions();
   qa('#orientation-switch button').forEach((button) => button.classList.toggle('selected', button.dataset.value === s.orientation));
   qa('.layout-choice').forEach((button) => button.classList.toggle('selected', button.dataset.direction === s.direction));
@@ -168,7 +143,7 @@ function openMicrophone(deviceId) {
 function microphoneError(error) {
   switch (error.name) {
     case 'NotAllowedError':
-      return '请在系统隐私设置中允许 TypeSub 使用麦克风。';
+      return '请在系统隐私设置中允许 Typesub 使用麦克风。';
     case 'NotFoundError':
     case 'OverconstrainedError':
       return '找不到所选麦克风。请重新连接，或在「输入」中改选其他设备。';
@@ -293,7 +268,7 @@ function setRecognition(status, label, detail) {
 
 function demoText() {
   closeMicrophone();
-  const text = t('欢迎来到 TypeSub，字幕正在逐个出现。');
+  const text = t('欢迎来到 Typesub，字幕正在逐个出现。');
   $('test-caption').value = text;
   setRecognition('demo', '示例字幕', '正在播放示例');
   window.typeSub.submitCaption(text, { startTest: true }).catch((error) => showToast(error.message, 'error'));
@@ -304,11 +279,6 @@ function manualCaption(replay = false) {
   const text = $('test-caption').value.trim();
   const revise = state.recognition === 'manual' && !replay;
   setRecognition('manual', text ? '手动测试' : '待机', text ? '字幕已发送至画布' : '等待识别');
-  if (replay) {
-    state.typed = '';
-    state.syllables = [];
-    renderCaption();
-  }
   window.typeSub.submitCaption(text, { revise, optimize: replay }).catch((error) => showToast(error.message, 'error'));
 }
 
@@ -339,6 +309,12 @@ function wireManualCaptionInput(input, replay, submit) {
 
 function renderOverlayStatus({ overlayUrl, overlayError, overlayStatus }) {
   const ready = Boolean(overlayUrl);
+  const preview = $('obs-preview');
+  if (ready && preview.getAttribute('src') !== overlayUrl) preview.src = overlayUrl;
+  if (!ready) preview.removeAttribute('src');
+  preview.hidden = !ready;
+  $('preview-placeholder').hidden = ready;
+  $('preview-placeholder').textContent = overlayError ? 'OBS 浏览器源不可用' : '正在连接 OBS 浏览器源…';
   $('obs-url').value = overlayUrl || '';
   $('copy-obs-url').disabled = !ready;
   $('copy-obs-url').hidden = !ready && Boolean(overlayError);
@@ -426,9 +402,8 @@ async function toggleRecognition() {
 }
 
 function clearCaption() {
-  state.typed = ''; state.syllables = [];
   window.typeSub.submitCaption('', { clear: true }).catch((error) => showToast(error.message, 'error'));
-  renderCaption(); showToast('字幕画布已清空');
+  showToast('字幕画布已清空');
 }
 
 function applyPreset(name) {
@@ -529,7 +504,77 @@ function renderAiProvider() {
     profile.hasKey && profile.model ? '已启用' : '未设置，使用原文';
 }
 
+function openShortcuts(failure) {
+  const runtime = state.runtime;
+  for (const input of qa('[data-shortcut]')) input.value = runtime.shortcuts[input.dataset.shortcut] || '';
+  $('shortcut-required').hidden = !runtime.shortcutSetupRequired;
+  $('cancel-shortcuts').hidden = runtime.shortcutSetupRequired;
+  $('shortcut-error').textContent = failure?.message || '';
+  $('shortcut-dialog').showModal();
+  const inputs = qa('[data-shortcut]');
+  (inputs.find(input => input.dataset.shortcut === failure?.action) || inputs[0]).focus();
+}
+
+function recordShortcut(event) {
+  if (event.key === 'Tab' || event.key === 'Escape') return;
+  event.preventDefault();
+  if (event.repeat || ['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
+  const input = event.currentTarget;
+  if (['Backspace', 'Delete'].includes(event.key)) {
+    input.value = '';
+  } else {
+    const key = event.key === ' ' ? 'Space' : event.key.replace(/^Arrow/, '');
+    const modifiers = [];
+    if (event.ctrlKey) modifiers.push('Ctrl');
+    if (event.altKey) modifiers.push('Alt');
+    if (event.shiftKey) modifiers.push('Shift');
+    if (event.metaKey) modifiers.push('Super');
+    const letter = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : undefined;
+    const digit = /^Digit[0-9]$/.test(event.code) ? event.code.slice(5) : undefined;
+    const primary = /^[a-z0-9]$/i.test(key) ? key.toUpperCase() : letter || digit || key;
+    const functionKey = /^F(?:[1-9]|1[0-9]|2[0-4])$/.test(primary);
+    if (!functionKey && (!modifiers.length || !/^(?:[A-Z0-9]|Space|Up|Down|Left|Right)$/.test(primary))) {
+      $('shortcut-error').textContent = '请选择组合键或功能键。';
+      return;
+    }
+    input.value = [...modifiers, primary].join('+');
+  }
+  $('shortcut-error').textContent = '';
+}
+
+function wireShortcutEditor() {
+  const dialog = $('shortcut-dialog');
+  const inputs = qa('[data-shortcut]');
+  for (const input of inputs) input.addEventListener('keydown', recordShortcut);
+  $('edit-shortcuts').addEventListener('click', () => openShortcuts());
+  $('cancel-shortcuts').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => {
+    if (state.runtime.shortcutSetupRequired) event.preventDefault();
+  });
+  $('save-shortcuts').addEventListener('click', async () => {
+    const bindings = Object.fromEntries(inputs.filter(input => input.value).map(input => [input.dataset.shortcut, input.value]));
+    const button = $('save-shortcuts');
+    button.disabled = true;
+    try {
+      const result = await window.typeSub.saveShortcuts(bindings);
+      if (!result.ok) {
+        $('shortcut-error').textContent = result.message;
+        inputs.find(input => input.dataset.shortcut === result.action)?.focus();
+        return;
+      }
+      state.runtime.shortcuts = bindings;
+      state.runtime.shortcutSetupRequired = false;
+      dialog.close();
+    } catch (error) {
+      $('shortcut-error').textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
 function wireEvents() {
+  wireShortcutEditor();
   connectHistory();
   $('export-srt').addEventListener('click', exportSessionSrt);
   qa('[data-language-select]').forEach((select) => select.addEventListener('change', async (event) => {
@@ -624,6 +669,8 @@ function wireEvents() {
   $('background-color').addEventListener('input', (e) => setSettings({ backgroundColor: e.target.value }));
   $('outline-width').addEventListener('input', (e) => setSettings({ outlineWidth: +e.target.value }));
   $('caption-interval').addEventListener('input', (e) => setSettings({ minInterval: +e.target.value }));
+  $('auto-fade').addEventListener('change', event => setSettings({ autoFade: event.target.checked }));
+  $('fade-seconds').addEventListener('input', event => setSettings({ fadeSeconds: Number(event.target.value) }));
   $('cursor-blink').addEventListener('change', (e) => setSettings({ cursorBlink: e.target.checked }));
   qa('#orientation-switch button').forEach((button) => button.addEventListener('click', () => setSettings({ orientation: button.dataset.value })));
   qa('.layout-choice').forEach((button) => button.addEventListener('click', () => setSettings({ direction: button.dataset.direction })));
@@ -667,8 +714,16 @@ function wireEvents() {
       showToast(event.message, 'error');
     }
   });
-  window.typeSub.onEngineFrame(renderEngineFrame);
-  window.typeSub.onHotkey((action) => {
+  window.typeSub.onEngineFrame(updateCaptionCount);
+  window.typeSub.onHotkey((action, key) => {
+    if (!state.runtime || state.runtime.shortcutSetupRequired || ($('shortcut-dialog').open && document.hasFocus())) {
+      const field = document.activeElement;
+      if (key && field?.dataset.shortcut && document.hasFocus()) {
+        field.value = key;
+        $('shortcut-error').textContent = '';
+      }
+      return;
+    }
     if (action === 'toggleCanvas') $('toggle-canvas').click();
     if (action === 'toggleRecognition') toggleRecognition();
     if (action === 'clear') clearCaption();
@@ -678,7 +733,6 @@ function wireEvents() {
 async function bootstrap() {
   wireEvents();
   bindControlsFromState();
-  renderCaption();
   let runtime;
   try {
     runtime = await window.typeSub.getRuntime();
@@ -688,18 +742,19 @@ async function bootstrap() {
   }
   setLanguage(runtime.config?.language);
   state.runtime = runtime;
+  if (runtime.shortcutSetupRequired || runtime.shortcutFailure) openShortcuts(runtime.shortcutFailure);
   state.settings = { ...DEFAULT_SETTINGS, ...(runtime.config?.settings || {}) };
   renderOverlayStatus(runtime);
-  $('version-label').textContent = `TypeSub v${runtime.version}`;
+  $('version-label').textContent = `Typesub v${runtime.version}`;
   const ai = runtime.config.ai;
   $('ai-provider').replaceChildren(...Object.entries(ai.profiles).map(([id, profile]) => new Option(profile.name, id)));
   $('ai-provider').value = ai.provider;
   renderAiProvider();
-  bindControlsFromState(); renderCaption();
+  bindControlsFromState();
   state.speechModel = runtime.speechModel;
   renderSpeechModel();
   setRecognition('idle', '待机', '等待识别');
-  setCanvasVisibility(true);
+  setCanvasVisibility(runtime.captionVisible);
   scanMicrophones().catch(() => {});
   $('data-path').textContent = runtime.dataDir; $('log-path').textContent = runtime.logPath;
 }

@@ -3,7 +3,7 @@
 English | [Chinese](README.zh-CN.md)
 
 <p align="center">
-  <img src="artwork/typesub-live-captions.png" alt="TypeSub turns microphone speech into live captions in OBS" width="900">
+  <img src="artwork/typesub-live-captions-en.png" alt="TypeSub turns microphone speech into live captions in OBS" width="900">
 </p>
 
 > The downloads below are from pre-release 0.1.2. To try the Windows Electron migration, run the current source or build the installer using the steps below.
