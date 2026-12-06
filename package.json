@@ -2,7 +2,7 @@
   "name": "typesub",
   "productName": "Typesub",
   "desktopName": "Typesub.desktop",
-  "version": "0.1.2",
+  "version": "1.0.0",
   "description": "Typesub",
   "homepage": "https://github.com/Top-Dimension/TypeSub",
   "main": "electron/main.cjs",
