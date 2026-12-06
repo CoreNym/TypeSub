@@ -6,16 +6,24 @@ English | [Chinese](README.zh-CN.md)
   <img src="artwork/typesub-live-captions-en.png" alt="TypeSub turns microphone speech into live captions in OBS" width="900">
 </p>
 
-> The downloads below are from pre-release 0.1.2. To try the Windows Electron migration, run the current source or build the installer using the steps below.
-
-[![Download for Linux](https://img.shields.io/badge/Download-Linux_AMD64-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/Top-Dimension/TypeSub/releases/download/0.1.2/typesub_0.1.2_amd64.deb)
-[![Download for Windows](https://img.shields.io/badge/Download-Windows_x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Top-Dimension/TypeSub/releases/download/0.1.2/TypeSub-Setup-0.1.2-x64.exe)
-![Version](https://img.shields.io/badge/version-0.1.2-blue)
+![Version](https://img.shields.io/badge/version-1.0.1-blue)
 ![Windows: Electron](https://img.shields.io/badge/Windows-Electron-47848F)
 ![Linux: Electron](https://img.shields.io/badge/Linux-Electron-47848F)
 ![Engine](https://img.shields.io/badge/engine-Rust-DEA584)
 ![Migration](https://img.shields.io/badge/Rust%20migration-in%20progress-yellow)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+## Download
+
+[![下载 macOS Apple Silicon 安装包](https://img.shields.io/badge/macOS-ARM64%20DMG-333333?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/CoreNym/TypeSub/releases/download/1.0.0/Typesub-1.0.0-arm64.dmg)
+
+[![下载 Windows ARM64 安装包](https://img.shields.io/badge/Windows-ARM64%20EXE-0078D4?style=for-the-badge)](https://github.com/CoreNym/TypeSub/releases/download/1.0.0/Typesub-Setup-1.0.0-arm64.exe)
+
+[![下载 Windows x64 安装包](https://img.shields.io/badge/Windows-x64%20EXE-0078D4?style=for-the-badge)](https://github.com/CoreNym/TypeSub/releases/download/1.0.0/Typesub-Setup-1.0.0-x64.exe)
+
+[![下载 Linux x64 安装包](https://img.shields.io/badge/Linux-x64%20DEB-A81D33?style=for-the-badge&logo=debian&logoColor=white)](https://github.com/CoreNym/TypeSub/releases/download/1.0.0/typesub_1.0.0_amd64.deb)
+
+[![下载 Linux ARM64 安装包](https://img.shields.io/badge/Linux-ARM64%20DEB-A81D33?style=for-the-badge&logo=debian&logoColor=white)](https://github.com/CoreNym/TypeSub/releases/download/1.0.0/typesub_1.0.0_arm64.deb)
 
 TypeSub recognizes speech from your microphone and displays live captions one character at a time in an OBS Browser Source. Windows, Linux and macOS share an Electron studio and Rust caption engine.
 
