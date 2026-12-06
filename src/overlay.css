@@ -45,3 +45,5 @@ body { background: transparent; }
 .vertical .cursor { width: 1em; height: .06em; }
 .vertical .cursor.inset { right: auto; left: 50%; max-width: 100%; transform: translateX(-50%); }
 @keyframes blink { 50% { opacity: 0; } }
+
+#stage.faded { opacity: 0; transition: opacity 250ms ease-out; }

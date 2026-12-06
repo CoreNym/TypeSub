@@ -15,6 +15,8 @@ const DEFAULT_SETTINGS = {
   outlineWidth: 3,
   minInterval: 45,
   cursorBlink: true,
+  autoFade: true,
+  fadeSeconds: 4,
   microphoneId: '',
   preset: 'gaming',
   language: 'zh-CN'
@@ -78,6 +80,9 @@ function bindControlsFromState() {
   renderRange('outline-width', 'outline-value', s.outlineWidth, ' px');
   renderRange('caption-interval', 'caption-interval-value', s.minInterval, ' ms');
   $('cursor-blink').checked = s.cursorBlink;
+  $('auto-fade').checked = s.autoFade;
+  $('fade-seconds').disabled = !s.autoFade;
+  renderRange('fade-seconds', 'fade-seconds-value', s.fadeSeconds, ' s');
   renderMicrophoneOptions();
   qa('#orientation-switch button').forEach((button) => button.classList.toggle('selected', button.dataset.value === s.orientation));
   qa('.layout-choice').forEach((button) => button.classList.toggle('selected', button.dataset.direction === s.direction));
@@ -499,7 +504,77 @@ function renderAiProvider() {
     profile.hasKey && profile.model ? '已启用' : '未设置，使用原文';
 }
 
+function openShortcuts(failure) {
+  const runtime = state.runtime;
+  for (const input of qa('[data-shortcut]')) input.value = runtime.shortcuts[input.dataset.shortcut] || '';
+  $('shortcut-required').hidden = !runtime.shortcutSetupRequired;
+  $('cancel-shortcuts').hidden = runtime.shortcutSetupRequired;
+  $('shortcut-error').textContent = failure?.message || '';
+  $('shortcut-dialog').showModal();
+  const inputs = qa('[data-shortcut]');
+  (inputs.find(input => input.dataset.shortcut === failure?.action) || inputs[0]).focus();
+}
+
+function recordShortcut(event) {
+  if (event.key === 'Tab' || event.key === 'Escape') return;
+  event.preventDefault();
+  if (event.repeat || ['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
+  const input = event.currentTarget;
+  if (['Backspace', 'Delete'].includes(event.key)) {
+    input.value = '';
+  } else {
+    const key = event.key === ' ' ? 'Space' : event.key.replace(/^Arrow/, '');
+    const modifiers = [];
+    if (event.ctrlKey) modifiers.push('Ctrl');
+    if (event.altKey) modifiers.push('Alt');
+    if (event.shiftKey) modifiers.push('Shift');
+    if (event.metaKey) modifiers.push('Super');
+    const letter = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : undefined;
+    const digit = /^Digit[0-9]$/.test(event.code) ? event.code.slice(5) : undefined;
+    const primary = /^[a-z0-9]$/i.test(key) ? key.toUpperCase() : letter || digit || key;
+    const functionKey = /^F(?:[1-9]|1[0-9]|2[0-4])$/.test(primary);
+    if (!functionKey && (!modifiers.length || !/^(?:[A-Z0-9]|Space|Up|Down|Left|Right)$/.test(primary))) {
+      $('shortcut-error').textContent = '请选择组合键或功能键。';
+      return;
+    }
+    input.value = [...modifiers, primary].join('+');
+  }
+  $('shortcut-error').textContent = '';
+}
+
+function wireShortcutEditor() {
+  const dialog = $('shortcut-dialog');
+  const inputs = qa('[data-shortcut]');
+  for (const input of inputs) input.addEventListener('keydown', recordShortcut);
+  $('edit-shortcuts').addEventListener('click', () => openShortcuts());
+  $('cancel-shortcuts').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => {
+    if (state.runtime.shortcutSetupRequired) event.preventDefault();
+  });
+  $('save-shortcuts').addEventListener('click', async () => {
+    const bindings = Object.fromEntries(inputs.filter(input => input.value).map(input => [input.dataset.shortcut, input.value]));
+    const button = $('save-shortcuts');
+    button.disabled = true;
+    try {
+      const result = await window.typeSub.saveShortcuts(bindings);
+      if (!result.ok) {
+        $('shortcut-error').textContent = result.message;
+        inputs.find(input => input.dataset.shortcut === result.action)?.focus();
+        return;
+      }
+      state.runtime.shortcuts = bindings;
+      state.runtime.shortcutSetupRequired = false;
+      dialog.close();
+    } catch (error) {
+      $('shortcut-error').textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
 function wireEvents() {
+  wireShortcutEditor();
   connectHistory();
   $('export-srt').addEventListener('click', exportSessionSrt);
   qa('[data-language-select]').forEach((select) => select.addEventListener('change', async (event) => {
@@ -594,6 +669,8 @@ function wireEvents() {
   $('background-color').addEventListener('input', (e) => setSettings({ backgroundColor: e.target.value }));
   $('outline-width').addEventListener('input', (e) => setSettings({ outlineWidth: +e.target.value }));
   $('caption-interval').addEventListener('input', (e) => setSettings({ minInterval: +e.target.value }));
+  $('auto-fade').addEventListener('change', event => setSettings({ autoFade: event.target.checked }));
+  $('fade-seconds').addEventListener('input', event => setSettings({ fadeSeconds: Number(event.target.value) }));
   $('cursor-blink').addEventListener('change', (e) => setSettings({ cursorBlink: e.target.checked }));
   qa('#orientation-switch button').forEach((button) => button.addEventListener('click', () => setSettings({ orientation: button.dataset.value })));
   qa('.layout-choice').forEach((button) => button.addEventListener('click', () => setSettings({ direction: button.dataset.direction })));
@@ -638,7 +715,15 @@ function wireEvents() {
     }
   });
   window.typeSub.onEngineFrame(updateCaptionCount);
-  window.typeSub.onHotkey((action) => {
+  window.typeSub.onHotkey((action, key) => {
+    if (!state.runtime || state.runtime.shortcutSetupRequired || ($('shortcut-dialog').open && document.hasFocus())) {
+      const field = document.activeElement;
+      if (key && field?.dataset.shortcut && document.hasFocus()) {
+        field.value = key;
+        $('shortcut-error').textContent = '';
+      }
+      return;
+    }
     if (action === 'toggleCanvas') $('toggle-canvas').click();
     if (action === 'toggleRecognition') toggleRecognition();
     if (action === 'clear') clearCaption();
@@ -657,6 +742,7 @@ async function bootstrap() {
   }
   setLanguage(runtime.config?.language);
   state.runtime = runtime;
+  if (runtime.shortcutSetupRequired || runtime.shortcutFailure) openShortcuts(runtime.shortcutFailure);
   state.settings = { ...DEFAULT_SETTINGS, ...(runtime.config?.settings || {}) };
   renderOverlayStatus(runtime);
   $('version-label').textContent = `Typesub v${runtime.version}`;

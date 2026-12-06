@@ -70,6 +70,7 @@ function wrap(glyphs, boxes, vertical, lineLimit, pageLimit, cursor, cursorBox) 
 function render() {
   const settings = frame.settings;
   stage.hidden = !frame.visible;
+  stage.classList.toggle('faded', Boolean(frame.faded));
   stage.style.background = ({
     green: '#18d27b', black: '#060908', custom: settings.backgroundColor || '#18d27b'
   })[settings.backgroundMode] || 'transparent';

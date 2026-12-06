@@ -87,6 +87,10 @@
         <section class="view settings-view" id="view-settings" aria-labelledby="page-title">
           <button type="button" class="secondary-btn align-start" id="settings-back"><span aria-hidden="true">←</span>返回工作台</button>
           <div class="panel language-row"><label class="field-label">界面语言<select data-language-select><option value="zh-CN">中文</option><option value="en">English</option></select></label></div>
+          <details class="setting-group" id="settings-shortcuts">
+            <summary>全局快捷键</summary>
+            <div class="setting-fields"><button type="button" class="secondary-btn" id="edit-shortcuts">修改快捷键</button></div>
+          </details>
           <details class="setting-group" id="settings-input">
             <summary>语音输入</summary>
             <div class="setting-fields form-stack">
@@ -123,6 +127,8 @@
               <div class="color-row"><label>文字颜色<input type="color" id="text-color" value="#ffffff"></label><label>描边颜色<input type="color" id="outline-color" value="#081019"></label><label>背景色<input type="color" id="background-color" value="#18d27b"></label></div>
               <label class="field-label">背景<select id="background-mode"><option value="transparent">透明</option><option value="green">纯绿抠像</option><option value="black">纯黑</option><option value="custom">自定义颜色</option></select></label>
               <label class="range-row"><span>描边宽度</span><input type="range" id="outline-width" min="0" max="10" value="3"><output id="outline-value">3 px</output></label>
+              <label class="switch-row"><span>静音后自动淡出字幕</span><input type="checkbox" id="auto-fade"></label>
+              <label class="range-row"><span>淡出前停留时间</span><input type="range" id="fade-seconds" min="1" max="30" value="4"><output id="fade-seconds-value">4 s</output></label>
               <label class="switch-row"><span>光标闪烁</span><input type="checkbox" id="cursor-blink" checked></label>
               <label class="switch-row"><span>显示拼音</span><input type="checkbox" id="pinyin-toggle" checked></label>
               <label class="switch-row"><span>显示声调</span><input type="checkbox" id="tone-toggle" checked></label>
@@ -154,6 +160,21 @@
       </div>
     </main>
   </div>
+  <dialog id="shortcut-dialog" aria-labelledby="shortcut-title" aria-describedby="shortcut-help">
+    <h2 id="shortcut-title">全局快捷键</h2>
+    <p class="field-help" id="shortcut-help">选中输入框后按下组合键或功能键，按退格键解除绑定。应用在后台时也会响应。</p>
+    <p id="shortcut-required" class="field-help">首次使用，请至少绑定一个快捷键后继续。</p>
+    <div class="form-stack">
+      <label class="field-label">暂停或恢复识别<input readonly data-shortcut="toggleRecognition" placeholder="未绑定"></label>
+      <label class="field-label">显示或隐藏字幕<input readonly data-shortcut="toggleCanvas" placeholder="未绑定"></label>
+      <label class="field-label">清空当前字幕<input readonly data-shortcut="clear" placeholder="未绑定"></label>
+    </div>
+    <p id="shortcut-error" class="field-help source-error" role="alert"></p>
+    <div class="inline-actions">
+      <button class="primary-btn" type="button" id="save-shortcuts">保存快捷键</button>
+      <button class="secondary-btn" type="button" id="cancel-shortcuts">取消</button>
+    </div>
+  </dialog>
   <div class="toast-stack" id="toast-stack" role="status"></div>
   <script src="./i18n.js"></script>
   <script src="./app.js"></script>

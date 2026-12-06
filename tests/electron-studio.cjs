@@ -1,5 +1,5 @@
 // Run with Electron so the test uses the production window, preload and renderer.
-const { app } = require('electron');
+const { app, globalShortcut } = require('electron');
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
 const fs = require('node:fs');
@@ -49,6 +49,30 @@ async function verify(win) {
     assert.ok(attempt < 100, 'The studio must finish initialization and connect to the OBS service');
     await delay(100);
   }
+  assert.equal(await js('document.querySelector("#shortcut-dialog").open'), true);
+  assert.equal((await js('window.typeSub.saveShortcuts({})')).ok, false);
+  await js(`document.querySelector('[data-shortcut="toggleCanvas"]').dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'u', code: 'KeyU', ctrlKey: true, altKey: true, shiftKey: true, bubbles: true
+  })); document.querySelector('#save-shortcuts').click();`);
+  for (let attempt = 0; await js('document.querySelector("#shortcut-dialog").open'); attempt++) {
+    assert.ok(attempt < 50, 'A registered shortcut should complete first-run setup');
+    await delay(50);
+  }
+  const savedKey = 'Ctrl+Alt+Shift+U';
+  assert.equal(globalShortcut.isRegistered(savedKey), true);
+  assert.equal((await js('window.typeSub.getRuntime()')).shortcuts.toggleCanvas, savedKey);
+  win.hide();
+  win.webContents.send('hotkey', 'toggleCanvas', savedKey);
+  for (let attempt = 0; (await js('window.typeSub.getRuntime()')).captionVisible; attempt++) {
+    assert.ok(attempt < 50, 'A hidden studio must still handle shortcuts');
+    await delay(50);
+  }
+  win.webContents.send('hotkey', 'toggleCanvas', savedKey);
+  for (let attempt = 0; !(await js('window.typeSub.getRuntime()')).captionVisible; attempt++) {
+    assert.ok(attempt < 50);
+    await delay(50);
+  }
+  win.show();
   const sourceUrl = await js('document.querySelector("#obs-url").value');
   for (const hidden of [true, false]) {
     await js('document.querySelector("#toggle-canvas").click()');

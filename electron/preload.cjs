@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('typeSub', {
   startRecognition: (sampleRate) => ipcRenderer.invoke('speech-start', sampleRate),
   sendSpeechAudio: (id, samples) => ipcRenderer.send('speech-audio', id, samples),
   stopRecognition: (id) => ipcRenderer.invoke('speech-stop', id),
+  saveShortcuts: bindings => ipcRenderer.invoke('set-shortcuts', bindings),
   saveConfig: (settings) => ipcRenderer.invoke('set-config', settings),
   saveLanguage: (language) => ipcRenderer.invoke('set-language', language),
   saveAiConfig: (settings) => ipcRenderer.invoke('set-ai-config', settings),
@@ -19,5 +20,5 @@ contextBridge.exposeInMainWorld('typeSub', {
   openPath: (target) => ipcRenderer.invoke('open-path', target),
   onSpeech: (callback) => ipcRenderer.on('speech-event', (_event, data) => callback(data)),
   onEngineFrame: (callback) => ipcRenderer.on('engine-frame', (_event, data) => callback(data)),
-  onHotkey: (callback) => ipcRenderer.on('hotkey', (_event, action) => callback(action))
+  onHotkey: (callback) => ipcRenderer.on('hotkey', (_event, action, key) => callback(action, key))
 });

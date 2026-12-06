@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, shell, Tray, Menu, nativeImage, screen, utilityProcess } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, net, safeStorage, shell, Tray, Menu, nativeImage, screen, utilityProcess } = require('electron');
 
 const path = require('path');
 const { pathToFileURL } = require('node:url');
@@ -10,6 +10,10 @@ const { providers, readAiSettings, profileFor, updateAiSettings } = require('./a
 const { createCaptionPipeline } = require('./caption-pipeline.cjs');
 const { createSpeechModel } = require('./speech-model.cjs');
 
+const { createShortcuts } = require('./shortcuts.cjs');
+const { createCaptionFade } = require('./caption-fade.cjs');
+
+if (process.platform === 'linux') app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal');
 app.setName(require('../package.json').productName);
 
 const dataDir = path.join(app.getPath('appData'), 'TypeSub');
@@ -26,6 +30,11 @@ let overlay;
 let overlayStatus;
 let recognition;
 let captionVisible = true;
+let shortcutFailure;
+const shortcuts = createShortcuts(globalShortcut, (action, key) => {
+  mainWindow?.webContents.send('hotkey', action, key);
+});
+const fade = createCaptionFade(faded => overlay?.publish({ faded }));
 const speechModel = createSpeechModel(path.join(dataDir, 'models'), (url, options) => net.fetch(url, options));
 const captions = createCaptionPipeline({
   command: engineCommand,
@@ -141,6 +150,7 @@ async function startRecognition(sampleRate) {
     } else if (event.type === 'drain') {
       session.pending--;
     } else if (event.type === 'partial' || event.type === 'final') {
+      fade.speech(event.type === 'final');
       captions.submitSpeech(event, session.hasPartial);
       session.hasPartial = event.type !== 'final';
       session.lastPartial = session.hasPartial ? event : undefined;
@@ -193,9 +203,12 @@ function startEngine() {
       try {
         const message = JSON.parse(line);
         mainWindow?.webContents.send('engine-frame', message);
-        if (message.event === 'frame') overlay?.publish({
-          typed: message.typed || '', syllables: message.syllables || [], cursor: Boolean(message.cursor)
-        });
+        if (message.event === 'frame') {
+          overlay?.publish({
+            typed: message.typed || '', syllables: message.syllables || [], cursor: Boolean(message.cursor)
+          });
+          fade.frame(message.typed);
+        }
       } catch {
         log(`engine output ignored: ${line}`, 'WARN');
       }
@@ -212,6 +225,7 @@ function startEngine() {
 }
 
 function applyCaptionSettings(settings) {
+  fade.configure(settings);
   engineCommand('settings', `minInterval=${settings.minInterval ?? 45};pinyin=${settings.pinyin === false ? 0 : 1};tone=${settings.tone === false ? 0 : 1}`);
   const fields = [
     'orientation', 'direction', 'pinyin', 'pinyinSize', 'verticalAnchor', 'centerMode',
@@ -224,6 +238,11 @@ function applyCaptionSettings(settings) {
 function engineCommand(command, payload = '') {
   if (!engineProcess?.stdin?.writable) return false;
   const safePayload = payload.replace(/[\r\n\t]/g, ' ');
+  if (command === 'start' || command === 'partial') fade.text(safePayload);
+  if (command === 'clear') {
+    fade.speech(false);
+    fade.text('');
+  }
   engineProcess.stdin.write(`${command}${payload ? `\t${safePayload}` : ''}\n`);
   return true;
 }
@@ -339,6 +358,7 @@ async function start() {
   await retryOverlay();
   applyCaptionSettings(config.settings || {});
   startEngine();
+  shortcutFailure = shortcuts.restore(config.shortcuts);
   await createWindow();
   try { createTray(); } catch (error) { log(`System tray unavailable: ${error.message}`, 'WARN'); }
 }
@@ -356,6 +376,8 @@ app.on('activate', () => {
   openStudio();
 });
 app.on('window-all-closed', () => app.quit());
+
+app.on('will-quit', () => globalShortcut.unregisterAll());
 
 app.on('before-quit', (event) => {
   const download = speechModel.cancel();
@@ -380,6 +402,9 @@ async function runtimeInfo() {
     logPath,
     ...overlayStatus,
     captionVisible,
+    shortcuts: config.shortcuts || {},
+    shortcutSetupRequired: !config.shortcuts,
+    shortcutFailure: shortcutFailure?.ok === false ? shortcutFailure : null,
     config: {
       language: config.language || (app.getLocale().startsWith('zh') ? 'zh-CN' : 'en'),
       settings: config.settings || {},
@@ -472,6 +497,7 @@ function submitCaption({ text, revise = false, optimize = false, clear = false, 
     return { ok: true };
   }
   stopRecognition({ clear: false });
+  fade.speech(false);
   if (startTest) captions.startTranscript();
   return { ok: captions.submit(String(text || ''), { revise, optimize }) };
 }
@@ -506,6 +532,15 @@ function requireStudio({ sender, senderFrame }) {
     throw new Error('This action is only available in the TypeSub studio.');
   }
 }
+ipcMain.handle('set-shortcuts', (event, bindings) => {
+  requireStudio(event);
+  const config = readConfig();
+  return shortcuts.apply(bindings, shortcuts => {
+    if (!config.shortcuts && !Object.keys(shortcuts).length) throw new Error('请至少绑定一个快捷键。');
+    writeConfig({ ...config, shortcuts });
+    shortcutFailure = undefined;
+  });
+});
 ipcMain.handle('get-transcript', event => {
   requireStudio(event);
   return captions.getTranscript();
