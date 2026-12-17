@@ -70,7 +70,7 @@
             <div class="section-title"><h2>输出状态</h2><p>当前会话</p></div>
             <div class="status-row"><span>识别引擎</span><b id="engine-status">未启动</b></div>
             <div class="status-row"><span>识别语言</span><b>普通话 / English</b></div>
-            <div class="status-row"><span>字幕动画</span><b>逐字显示</b></div>
+            <div class="status-row"><span>字幕动画</span><b id="animation-status">经典打字机</b></div>
             <div class="status-row mic-level"><span>麦克风电平</span><div class="level-bar"><i id="level-bar"></i></div><b id="level-value">--</b></div>
           </section>
         </section>
@@ -129,6 +129,17 @@
               <label class="range-row"><span>描边宽度</span><input type="range" id="outline-width" min="0" max="10" value="3"><output id="outline-value">3 px</output></label>
               <label class="switch-row"><span>静音后自动淡出字幕</span><input type="checkbox" id="auto-fade"></label>
               <label class="range-row"><span>淡出前停留时间</span><input type="range" id="fade-seconds" min="1" max="30" value="4"><output id="fade-seconds-value">4 s</output></label>
+              <label class="field-label">字幕动画<select id="caption-animation">
+                <option value="typewriter">经典打字机</option>
+                <option value="fade">逐字淡入</option>
+                <option value="pop">文字弹出</option>
+                <option value="slide">滑动进入</option>
+                <option value="karaoke">跟读高亮</option>
+                <option value="bounce">弹跳字幕</option>
+                <option value="glitch">故障艺术</option>
+                <option value="instant">立即显示</option>
+              </select></label>
+              <p class="field-help" id="karaoke-help" hidden>跟随实时识别结果高亮当前字词。测试字幕按逐字间隔播放。</p>
               <label class="switch-row"><span>光标闪烁</span><input type="checkbox" id="cursor-blink" checked></label>
               <label class="switch-row"><span>显示拼音</span><input type="checkbox" id="pinyin-toggle" checked></label>
               <label class="switch-row"><span>显示声调</span><input type="checkbox" id="tone-toggle" checked></label>

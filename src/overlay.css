@@ -46,4 +46,34 @@ body { background: transparent; }
 .vertical .cursor.inset { right: auto; left: 50%; max-width: 100%; transform: translateX(-50%); }
 @keyframes blink { 50% { opacity: 0; } }
 
+/* Apply transforms after measurement so moving letters never change line breaks. */
+#caption [data-effect="fade"] { animation: fade 260ms ease-out; }
+#caption [data-effect="pop"] { animation: pop 280ms ease-out; }
+#caption [data-effect="slide"] { animation: slide 240ms cubic-bezier(.16, .7, .3, 1); }
+#caption [data-effect="bounce"] { animation: bounce 440ms ease-out; transform-origin: center bottom; }
+#caption [data-effect="glitch"] { animation: glitch 220ms steps(1); }
+.vertical #caption [data-effect="slide"] { --slide: translateY(-.48em); }
+@keyframes fade { from { opacity: 0; } }
+@keyframes pop {
+  0% { opacity: 0; transform: scale(.45); }
+  55% { opacity: 1; transform: scale(1.18); }
+  80% { transform: scale(.96); }
+}
+@keyframes slide { from { opacity: 0; transform: var(--slide, translateX(.55em)); } }
+@keyframes bounce {
+  0% { opacity: 0; transform: translateY(-.35em); }
+  30% { opacity: 1; transform: scale(1.08, .86); }
+  52% { transform: translateY(-.21em); }
+  72% { transform: scale(1.04, .94); }
+  86% { transform: translateY(-.07em); }
+}
+@keyframes glitch {
+  0%, 42% { transform: translateX(-.06em) skewX(-10deg); text-shadow: -.09em 0 #ff3075, .09em 0 #00edff; }
+  22%, 60% { transform: translateX(.04em) skewX(6deg); text-shadow: .06em 0 #ff3075, -.06em 0 #00edff; }
+  78% { transform: none; text-shadow: .025em 0 #00edff; }
+}
+.glyph.upcoming { opacity: .45; }
+.glyph.singing { color: #ffda47; text-shadow: 0 .025em .1em #271b00aa; }
+.glyph.singing .character { text-decoration: underline .06em; text-underline-offset: .08em; }
+
 #stage.faded { opacity: 0; transition: opacity 250ms ease-out; }

@@ -205,7 +205,8 @@ function startEngine() {
         mainWindow?.webContents.send('engine-frame', message);
         if (message.event === 'frame') {
           overlay?.publish({
-            typed: message.typed || '', syllables: message.syllables || [], cursor: Boolean(message.cursor)
+            typed: message.typed, syllables: message.syllables, cursor: message.cursor,
+            cueId: message.cueId, karaokeText: message.karaokeText
           });
           fade.frame(message.typed);
         }
@@ -226,11 +227,12 @@ function startEngine() {
 
 function applyCaptionSettings(settings) {
   fade.configure(settings);
-  engineCommand('settings', `minInterval=${settings.minInterval ?? 45};pinyin=${settings.pinyin === false ? 0 : 1};tone=${settings.tone === false ? 0 : 1}`);
+  const timing = ['instant', 'karaoke'].includes(settings.animation) ? settings.animation : 'typed';
+  engineCommand('settings', `animation=${timing};minInterval=${settings.minInterval ?? 45};pinyin=${settings.pinyin === false ? 0 : 1};tone=${settings.tone === false ? 0 : 1}`);
   const fields = [
     'orientation', 'direction', 'pinyin', 'pinyinSize', 'verticalAnchor', 'centerMode',
     'fontFamily', 'fontSize', 'backgroundMode', 'textColor', 'outlineColor', 'backgroundColor',
-    'outlineWidth', 'cursorBlink'
+    'outlineWidth', 'cursorBlink', 'animation'
   ];
   overlay?.publish({ settings: Object.fromEntries(fields.map((field) => [field, settings[field]])) });
 }
@@ -238,7 +240,10 @@ function applyCaptionSettings(settings) {
 function engineCommand(command, payload = '') {
   if (!engineProcess?.stdin?.writable) return false;
   const safePayload = payload.replace(/[\r\n\t]/g, ' ');
-  if (command === 'start' || command === 'partial') fade.text(safePayload);
+  if (command === 'start' || command === 'partial') {
+    fade.text(safePayload);
+    if (recognition) command += '-live';
+  }
   if (command === 'clear') {
     fade.speech(false);
     fade.text('');

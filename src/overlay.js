@@ -4,12 +4,49 @@ const measure = document.getElementById('measure');
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 let frame = { typed: '', syllables: [], cursor: false, visible: true, settings: {} };
 
+// Layout rebuilds the glyph nodes, so keep entry times independently of the DOM.
+const entrances = new Set(['fade', 'pop', 'slide', 'bounce', 'glitch']);
+const starts = [];
+let previousCue;
+let previousText = '';
+let previousMode;
+
 function glyphsForFrame(settings) {
   const glyphs = [];
+  const mode = settings.animation;
+  const karaoke = mode === 'karaoke';
+  const text = karaoke ? frame.karaokeText ?? frame.typed : frame.typed;
+  const effect = entrances.has(mode);
+  const now = document.timeline.currentTime;
+  let stable = 0;
+  if (effect && previousCue === frame.cueId) {
+    while (stable < text.length && previousText[stable] === text[stable]) stable++;
+  }
+  if (previousMode !== mode) starts.length = 0;
+  // Follow the current Han character or English word, skipping trailing punctuation.
+  const active = karaoke && /[a-zA-Z0-9'’]+(?=[\s\p{P}]*$)|[^\s\p{P}](?=[\s\p{P}]*$)/u.exec(frame.typed);
+  let focus = -1;
   let index = 0;
-  for (const { segment } of graphemes.segment(frame.typed)) {
+  for (const { segment, index: offset } of graphemes.segment(text)) {
     const glyph = document.createElement('span');
     glyph.className = 'glyph';
+    if (effect) {
+      const position = glyphs.length;
+      if (offset >= stable) starts[position] = now;
+      const age = now - (starts[position] ?? -Infinity);
+      if (age < 450) {
+        glyph.dataset.effect = mode;
+        glyph.style.animationDelay = `${-age}ms`;
+      }
+    } else if (karaoke) {
+      if (offset >= frame.typed.length) glyph.classList.add('upcoming');
+      else {
+        focus = glyphs.length;
+        if (active && offset >= active.index && offset < active.index + active[0].length) {
+          glyph.classList.add('singing');
+        }
+      }
+    }
     if (settings.pinyin !== false) {
       const syllable = document.createElement('span');
       syllable.className = 'syllable';
@@ -23,10 +60,14 @@ function glyphsForFrame(settings) {
     glyphs.push(glyph);
     index += [...segment].length;
   }
-  return glyphs;
+  if (effect) starts.length = glyphs.length;
+  previousCue = frame.cueId;
+  previousText = text;
+  previousMode = mode;
+  return { glyphs, focus: karaoke ? Math.max(0, focus) : -1 };
 }
 
-function wrap(glyphs, boxes, vertical, lineLimit, pageLimit, cursor, cursorBox) {
+function wrap(glyphs, boxes, vertical, lineLimit, pageLimit, cursor, cursorBox, focus = -1) {
   const lines = [];
   let items = [];
   let length = 0;
@@ -47,12 +88,15 @@ function wrap(glyphs, boxes, vertical, lineLimit, pageLimit, cursor, cursorBox) 
   if (items.length) lines.push({ items, depth, length });
 
   // Slide by complete lines or columns as new text fills the source.
-  let start = lines.length;
+  // A karaoke preview can span pages. Keep the active line on screen.
+  let end = focus < 0 ? lines.length : lines.findIndex(line => line.items.includes(glyphs[focus])) + 1;
+  let start = end;
   let used = 0;
   while (start > 0 && used + lines[start - 1].depth <= pageLimit) {
     used += lines[--start].depth;
   }
-  const page = lines.slice(start);
+  while (end < lines.length && used + lines[end].depth <= pageLimit) used += lines[end++].depth;
+  const page = lines.slice(start, end);
   if (cursor) {
     const last = page.at(-1);
     if (last) {
@@ -98,7 +142,7 @@ function render() {
   const direction = ['left', 'right'].includes(settings.direction) ? settings.direction : 'center';
   const anchor = ['center', 'bottom'].includes(settings.verticalAnchor) ? settings.verticalAnchor : 'top';
   caption.className = `${direction} ${anchor}-anchor ${settings.centerMode === 'line' ? 'per-line' : 'block'}`;
-  const glyphs = glyphsForFrame(settings);
+  const { glyphs, focus } = glyphsForFrame(settings);
   const cursor = frame.cursor && settings.cursorBlink !== false ? document.createElement('span') : null;
   if (cursor) cursor.className = 'cursor';
   measure.replaceChildren(...(cursor ? [...glyphs, cursor] : glyphs));
@@ -116,7 +160,7 @@ function render() {
   const lineLimit = vertical ? contentHeight : contentWidth;
   const pageLimit = vertical ? contentWidth : contentHeight;
   const cursorBox = cursor?.getBoundingClientRect();
-  for (const line of wrap(glyphs, boxes, vertical, lineLimit, pageLimit, cursor, cursorBox)) {
+  for (const line of wrap(glyphs, boxes, vertical, lineLimit, pageLimit, cursor, cursorBox, focus)) {
     const track = document.createElement('div');
     track.className = 'track';
     track.append(...line.items);

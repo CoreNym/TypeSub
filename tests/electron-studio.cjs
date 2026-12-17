@@ -37,6 +37,66 @@ async function checkLayout() {
   return failures;
 }
 
+async function verifyAnimations(js, sourceUrl, win) {
+  const preview = win.webContents.mainFrame.frames.find(frame => frame.url === sourceUrl);
+  const read = expression => preview.executeJavaScript(expression);
+  const select = async mode => {
+    await js(`(() => {
+      const input = document.getElementById('caption-animation');
+      input.value = '${mode}';
+      input.dispatchEvent(new Event('change'));
+    })()`);
+    assert.equal((await js('window.typeSub.getRuntime()')).config.settings.animation, mode);
+  };
+  const waitFor = async expression => {
+    for (let i = 0; !await read(expression); i++) {
+      assert.ok(i < 100, `Preview did not show ${expression}`);
+      await delay(15);
+    }
+  };
+  await js(`document.getElementById('caption-interval').value = '180';
+    document.getElementById('caption-interval').dispatchEvent(new Event('input'))`);
+  const play = () => js(`document.getElementById('test-caption').value = '你好世界';
+    document.getElementById('replay-caption').click()`);
+  for (const mode of ['typewriter', 'fade', 'pop', 'slide', 'bounce', 'glitch', 'karaoke']) {
+    await select(mode);
+    const before = await read('frame.cueId ?? 0');
+    await play();
+    await waitFor(`frame.cueId > ${before} && !pendingRender && caption.querySelector('.character')?.textContent === '你' && frame.typed === '你'`);
+    if (mode === 'typewriter') {
+      assert.equal(await read(`caption.querySelectorAll('.character').length`), 1);
+      assert.ok(await read(`!!caption.querySelector('.cursor')`));
+      await select('instant');
+      await waitFor(`frame.typed === '你好世界' && caption.querySelectorAll('.character').length === 4`);
+      assert.equal(await read(`caption.getAnimations({subtree:true}).length`), 0);
+      await play();
+      await waitFor(`frame.cueId > ${before + 1} && frame.typed === '你好世界'`);
+    } else if (mode === 'karaoke') {
+      assert.equal(await read(`caption.querySelectorAll('.upcoming').length`), 3);
+      await waitFor(`caption.querySelector('.singing .character')?.textContent === '好'`);
+      if (process.env.TYPESUB_TEST_SCREENSHOT) {
+        const bounds = await js(`(() => {
+          const { x, y, width, height } = document.getElementById('obs-preview').getBoundingClientRect();
+          return { x: Math.round(x), y: Math.round(y), width: Math.floor(width), height: Math.floor(height) };
+        })()`);
+        const image = await win.webContents.capturePage(bounds);
+        fs.writeFileSync(process.env.TYPESUB_TEST_SCREENSHOT, image.toPNG());
+      }
+    } else {
+      assert.ok(await read(`caption.getAnimations({subtree:true}).some(a => a.animationName === '${mode}')`), mode);
+      await waitFor(`frame.typed === '你好' && caption.querySelectorAll('.character').length === 2`);
+      assert.ok(await read(`parseFloat(caption.querySelector('.glyph').style.animationDelay) < 0`), 'First glyph must not restart');
+    }
+  }
+  await js(`document.querySelector('#orientation-switch [data-value="vertical"]').click()`);
+  await select('slide');
+  await play();
+  await waitFor(`stage.classList.contains('vertical') && caption.getAnimations({subtree:true}).some(a => a.animationName === 'slide')`);
+  await js(`document.querySelector('#reset-settings').click()`);
+  assert.equal(await js(`document.querySelector('#caption-animation').value`), 'typewriter');
+  console.log('All eight overlay animation modes, replay, vertical slide and reset passed');
+}
+
 async function verify(win) {
   const js = async expression => {
     try {
@@ -83,6 +143,8 @@ async function verify(win) {
       await delay(50);
     }
   }
+  await verifyAnimations(js, sourceUrl, win);
+  await js(`document.querySelector('#clear-caption').click()`);
   assert.equal(app.name, 'Typesub');
   assert.equal(win.getTitle(), 'Typesub');
   assert.equal(path.basename(process.execPath, '.exe'), 'Typesub');
@@ -108,6 +170,7 @@ async function verify(win) {
     document.querySelector('#save-ai').click();`);
   assert.equal((await js('window.typeSub.getRuntime()')).config.ai.model, 'caption-test');
   assert.equal((await js('window.typeSub.getRuntime()')).config.language, 'en');
+  assert.equal(await js(`document.querySelector('#animation-status').textContent`), 'Typewriter');
   await js('document.querySelector("#settings-back").click()');
   assert.equal(await js('document.querySelector(".view.active").id'), 'view-studio');
   await js(`document.querySelector('[data-view="history"]').click()`);

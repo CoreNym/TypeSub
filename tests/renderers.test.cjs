@@ -25,6 +25,8 @@ test('a cursor never takes over the last page of OBS text', () => {
     const lines = context.wrap(glyphs, boxes, vertical, limit, 40, cursor, makeBox(3, 21));
     assert.equal(lines.length, 1);
     assert.deepEqual(Array.from(lines[0].items), ['C', 'D', cursor]);
+    const singing = context.wrap(glyphs, boxes, vertical, limit, 40, null, null, 1);
+    assert.deepEqual(Array.from(singing[0].items), ['A', 'B']);
     return classes;
   };
 

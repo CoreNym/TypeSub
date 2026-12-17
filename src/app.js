@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS = {
   outlineColor: '#081019',
   backgroundColor: '#18d27b',
   outlineWidth: 3,
+  animation: 'typewriter',
   minInterval: 45,
   cursorBlink: true,
   autoFade: true,
@@ -78,6 +79,13 @@ function bindControlsFromState() {
   $('background-mode').value = s.backgroundMode; $('text-color').value = s.textColor;
   $('outline-color').value = s.outlineColor; $('background-color').value = s.backgroundColor;
   renderRange('outline-width', 'outline-value', s.outlineWidth, ' px');
+  const animation = $('caption-animation');
+  animation.value = s.animation;
+  if (animation.selectedIndex < 0) animation.value = DEFAULT_SETTINGS.animation;
+  $('animation-status').textContent = animation.selectedOptions[0].textContent;
+  $('karaoke-help').hidden = s.animation !== 'karaoke';
+  $('cursor-blink').disabled = s.animation === 'instant' || s.animation === 'karaoke';
+  $('caption-interval').disabled = s.animation === 'instant';
   renderRange('caption-interval', 'caption-interval-value', s.minInterval, ' ms');
   $('cursor-blink').checked = s.cursorBlink;
   $('auto-fade').checked = s.autoFade;
@@ -579,6 +587,7 @@ function wireEvents() {
   $('export-srt').addEventListener('click', exportSessionSrt);
   qa('[data-language-select]').forEach((select) => select.addEventListener('change', async (event) => {
     setLanguage(event.target.value);
+    $('animation-status').textContent = $('caption-animation').selectedOptions[0].textContent;
     await window.typeSub.saveLanguage(event.target.value);
   }));
   $('copy-obs-url').addEventListener('click', async () => {
@@ -668,6 +677,7 @@ function wireEvents() {
   $('outline-color').addEventListener('input', (e) => setSettings({ outlineColor: e.target.value }));
   $('background-color').addEventListener('input', (e) => setSettings({ backgroundColor: e.target.value }));
   $('outline-width').addEventListener('input', (e) => setSettings({ outlineWidth: +e.target.value }));
+  $('caption-animation').addEventListener('change', (e) => setSettings({ animation: e.target.value }));
   $('caption-interval').addEventListener('input', (e) => setSettings({ minInterval: +e.target.value }));
   $('auto-fade').addEventListener('change', event => setSettings({ autoFade: event.target.checked }));
   $('fade-seconds').addEventListener('input', event => setSettings({ fadeSeconds: Number(event.target.value) }));
